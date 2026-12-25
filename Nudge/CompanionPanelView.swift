@@ -293,7 +293,7 @@ struct CompanionPanelView: View {
             Spacer()
 
             ForEach(keySymbols, id: \.self) { keySymbol in
-                keycap(keySymbol)
+                KeycapView(keySymbol: keySymbol)
             }
 
             if isTappedTwice {
@@ -304,29 +304,6 @@ struct CompanionPanelView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenDescription)
-    }
-
-    /// Drawn like a key on the keyboard, with a lip along the bottom. Not a button.
-    private func keycap(_ keySymbol: String) -> some View {
-        let keycapShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-
-        return Text(keySymbol)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundColor(DS.Colors.textPrimary)
-            .frame(width: 28, height: 24)
-            .background {
-                // The lip is a second key shape peeking out underneath
-                keycapShape
-                    .fill(DS.Colors.keycapLip)
-                    .offset(y: 2)
-                keycapShape
-                    .fill(LinearGradient(
-                        colors: [DS.Colors.keycapTop, DS.Colors.keycapBottom],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ))
-            }
-            .overlay(keycapShape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
     }
 
     /// The current model and color at a glance; both lead to Settings.

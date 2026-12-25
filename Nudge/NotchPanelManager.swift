@@ -261,6 +261,8 @@ final class NotchPanelManager: NSObject {
     private var shrinkNotchTabWorkItem: DispatchWorkItem?
     private var notchErrorPanel: NSPanel?
     private var notchErrorCancellable: AnyCancellable?
+    private var welcomeTourPanel: NSPanel?
+    private var welcomeTourCancellable: AnyCancellable?
     /// The tab's frame when it is not showing activity.
     private var closedNotchTabWindowFrame = NSRect.zero
     /// False as soon as the panel starts closing, while its window is still visible.
@@ -286,6 +288,7 @@ final class NotchPanelManager: NSObject {
         showNotchTab()
         observeNotchActivity()
         observeNotchErrors()
+        observeWelcomeTour()
 
         dismissPanelObserver = NotificationCenter.default.addObserver(
             forName: .nudgeDismissPanel,
@@ -507,6 +510,63 @@ final class NotchPanelManager: NSObject {
         notchErrorPanel = errorPanel
     }
 
+    // MARK: - Welcome Tour
+
+    private func observeWelcomeTour() {
+        welcomeTourCancellable = companionManager.welcomeTour.$step
+            .map { $0 != nil }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isTourUnderWay in
+                if isTourUnderWay {
+                    self?.showWelcomeTourCards()
+                } else {
+                    self?.removeWelcomeTourCards()
+                }
+            }
+    }
+
+    /// One window for the whole tour, hanging from the top edge over the notch.
+    /// The cards in it change by themselves, and it takes each one's height.
+    private func showWelcomeTourCards() {
+        guard welcomeTourPanel == nil, let screen = notchScreen else { return }
+
+        let cardWidth = notchPanelLayout.contentWidth
+        let tourPanel = makeMenuBarStripPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
+        tourPanel.setFrame(
+            NSRect(x: screen.frame.midX - cardWidth / 2, y: screen.frame.maxY - 260, width: cardWidth, height: 260),
+            display: false
+        )
+
+        let hostingView = FirstClickHostingView(rootView: WelcomeTourContainerView(
+            welcomeTour: companionManager.welcomeTour,
+            companionManager: companionManager,
+            cardWidth: cardWidth,
+            notchStripHeight: notchPanelLayout.notchStripHeight,
+            onHeightChange: { [weak tourPanel] cardHeight in
+                // After the layout pass that measured it, not during it
+                DispatchQueue.main.async {
+                    guard let tourPanel, cardHeight > 0 else { return }
+                    tourPanel.setFrame(
+                        NSRect(x: tourPanel.frame.minX, y: screen.frame.maxY - cardHeight, width: cardWidth, height: cardHeight),
+                        display: true
+                    )
+                }
+            }
+        ))
+        hostingView.sizingOptions = []
+        hostingView.safeAreaRegions = []
+        tourPanel.setHostedContent(hostingView)
+        tourPanel.orderFrontRegardless()
+        welcomeTourPanel = tourPanel
+    }
+
+    private func removeWelcomeTourCards() {
+        welcomeTourPanel?.orderOut(nil)
+        welcomeTourPanel?.contentView = nil
+        welcomeTourPanel = nil
+    }
+
     private func showNotchActivity(_ notchActivity: NotchActivity?) {
         currentNotchActivity = notchActivity
         shrinkNotchTabWorkItem?.cancel()
@@ -582,6 +642,8 @@ final class NotchPanelManager: NSObject {
         // Closing the panel uncovers the tab under the pointer, which must not
         // start opening it again
         if isPanelOpen || Date().timeIntervalSince(panelClosedDate) < 0.5 { return }
+        // The tour's card is over the notch
+        if companionManager.welcomeTour.isActive { return }
         // The pointer is on its way to Next or a stop button. Clicking the rest
         // of the notch still opens the panel
         if currentNotchActivity == .walkthrough || currentNotchActivity == .speaking { return }
@@ -655,6 +717,8 @@ final class NotchPanelManager: NSObject {
         orderOutClosedPanelWorkItem?.cancel()
         isPanelOpen = true
         companionManager.dismissNotchError()
+        // The panel would open over the tour's card
+        companionManager.welcomeTour.end()
         NudgeLog.record("notch: opening panel")
         positionPanelOverNotch()
 

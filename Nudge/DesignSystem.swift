@@ -112,6 +112,12 @@ enum DS {
         static let keycapBottom = Color(hex: "#242427")
         static let keycapLip = Color(hex: "#4A4A50")
 
+        // ── Welcome Tour ─────────────────────────────────────────────
+
+        static let tourSayBubble = Color(hex: "#FFD9BD")
+        static let tourSayText = Color(hex: "#3D2414")
+        static let tourDone = Color(hex: "#5FD38D")
+
         // ── Notch States ─────────────────────────────────────────────
 
         static let notchListening = Color(hex: "#3FD8E8")

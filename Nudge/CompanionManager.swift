@@ -57,15 +57,14 @@ final class CompanionManager: ObservableObject {
     // MARK: - Onboarding Prompt Bubble
 
     /// Text streamed character-by-character on the cursor after the onboarding demo.
-    @Published var onboardingPromptText: String = ""
-    @Published var onboardingPromptOpacity: Double = 0.0
-    @Published var showOnboardingPrompt: Bool = false
     private var onboardingDemoTask: Task<Void, Never>?
 
     // MARK: - Onboarding Music
 
     private var onboardingMusicPlayer: AVAudioPlayer?
     private var onboardingMusicFadeTimer: Timer?
+    private var isOnboardingMusicFadingOut = false
+    private let onboardingMusicVolume: Float = 0.3
 
     let buddyDictationManager = BuddyDictationManager()
     let globalPushToTalkShortcutMonitor = GlobalPushToTalkShortcutMonitor()
@@ -229,6 +228,7 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var isPushToTalkShortcutHeld = false {
         didSet {
             if isPushToTalkShortcutHeld != oldValue {
+                updateOnboardingMusicVolumeForListening()
                 NudgeLog.record("push-to-talk keys \(isPushToTalkShortcutHeld ? "pressed" : "released")")
             }
         }
@@ -246,6 +246,10 @@ final class CompanionManager: ObservableObject {
     private var failedRequest: (transcript: String, shouldSpeakReply: Bool, isAfterWalkthroughClick: Bool, typedPointerLocation: CGPoint?)?
     private var transcriptionErrorCancellable: AnyCancellable?
 
+    /// The first-run tour's cards, which drop from the notch.
+    let welcomeTour = WelcomeTour()
+    private var tourNarrationTask: Task<Void, Never>?
+
     /// True while the box for typing a question is where the arrow was.
     @Published private(set) var isTypingAtCursor = false
     private let typeAtCursorController = TypeAtCursorController()
@@ -254,7 +258,9 @@ final class CompanionManager: ObservableObject {
     /// True from the dictation keys going down until the words are transcribed.
     @Published private(set) var isDictatingToApp = false
     /// True while the dictation keys are held down and being listened to.
-    @Published private(set) var isHoldingToDictate = false
+    @Published private(set) var isHoldingToDictate = false {
+        didSet { updateOnboardingMusicVolumeForListening() }
+    }
     private var pendingDictationStartTask: Task<Void, Never>?
     private var dictationTransitionCancellable: AnyCancellable?
 
@@ -388,6 +394,7 @@ final class CompanionManager: ObservableObject {
         bindVoiceStateObservation()
         bindAudioPowerLevel()
         bindTranscriptionErrors()
+        bindWelcomeTour()
         bindShortcutTransitions()
         bindSpeechModelStatus()
         bindVoiceModelStatus()
@@ -433,6 +440,8 @@ final class CompanionManager: ObservableObject {
     /// is already visible so we just restart the welcome animation and demo.
     func replayOnboarding() {
         NotificationCenter.default.post(name: .nudgeDismissPanel, object: nil)
+        cancelOnboardingDemo()
+        welcomeTour.end()
         startOnboardingMusic()
         // Tear down any existing overlays and recreate with isFirstAppearance = true
         overlayWindowManager.hasShownOverlayBefore = false
@@ -445,6 +454,7 @@ final class CompanionManager: ObservableObject {
         onboardingMusicFadeTimer = nil
         onboardingMusicPlayer?.stop()
         onboardingMusicPlayer = nil
+        isOnboardingMusicFadingOut = false
     }
 
     private func startOnboardingMusic() {
@@ -456,13 +466,15 @@ final class CompanionManager: ObservableObject {
 
         do {
             let player = try AVAudioPlayer(contentsOf: musicURL)
-            player.volume = 0.3
+            player.volume = onboardingMusicVolume
             player.play()
             self.onboardingMusicPlayer = player
 
-            // After 1m 30s, fade the music out over 3s
+            // After 1m 30s, fade the music out over 3s. The welcome tour keeps it
+            // until the tour ends, or the track does.
             onboardingMusicFadeTimer = Timer.scheduledTimer(withTimeInterval: 90.0, repeats: false) { [weak self] _ in
-                self?.fadeOutOnboardingMusic()
+                guard let self, !welcomeTour.isActive else { return }
+                fadeOutOnboardingMusic()
             }
         } catch {
             print("⚠️ Nudge: Failed to play onboarding music: \(error)")
@@ -483,6 +495,8 @@ final class CompanionManager: ObservableObject {
             // Replaying the onboarding during the reply starts new music, which
             // this older reply must not cut off
             guard onboardingMusicPlayer === musicPlayerDuringReply else { return }
+            // The tour's questions don't end it; the music stops when the tour does
+            guard !welcomeTour.isActive else { return }
             fadeOutOnboardingMusic()
         }
     }
@@ -492,6 +506,7 @@ final class CompanionManager: ObservableObject {
 
         // Cancel the 90 second limit if the music is being faded before it fires
         onboardingMusicFadeTimer?.invalidate()
+        isOnboardingMusicFadingOut = true
 
         let fadeSteps = 30
         let fadeDuration: Double = 3.0
@@ -510,6 +525,13 @@ final class CompanionManager: ObservableObject {
                 self?.onboardingMusicFadeTimer = nil
             }
         }
+    }
+
+    /// Turned down while the microphone is listening, so it is not heard as speech.
+    private func updateOnboardingMusicVolumeForListening() {
+        guard !isOnboardingMusicFadingOut else { return }
+        let isListening = isPushToTalkShortcutHeld || isHoldingToDictate
+        onboardingMusicPlayer?.setVolume(isListening ? 0.03 : onboardingMusicVolume, fadeDuration: 0.15)
     }
 
     func clearDetectedElementLocation() {
@@ -636,6 +658,39 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    private func bindWelcomeTour() {
+        welcomeTour.isNudgeAnswering = { [weak self] in
+            guard let self else { return false }
+            return voiceState != .idle || isSpeakingReply
+        }
+        welcomeTour.didAnswerFail = { [weak self] in self?.chatErrorMessage != nil }
+        welcomeTour.narrate = { [weak self] line in self?.narrateTourLine(line) }
+        welcomeTour.onEnd = { [weak self] in
+            guard let self else { return }
+            tourNarrationTask?.cancel()
+            // An answer under way carries on; only the tour's own line stops
+            if voiceState == .idle && !isSpeakingReply {
+                voicePlayer.stopPlayback()
+            }
+            fadeOutOnboardingMusic()
+        }
+    }
+
+    /// Spoken only once the voice has loaded; the cards say the same in writing.
+    private func narrateTourLine(_ line: String) {
+        guard case .ready = voiceModelStatus else { return }
+        // A skipped step's answer must not carry on over the next card
+        if voiceState != .idle {
+            cancelResponseInProgress()
+            pendingUserMessage = nil
+            voiceState = .idle
+        }
+        tourNarrationTask?.cancel()
+        tourNarrationTask = Task {
+            try? await voicePlayer.speakText(line, voice: selectedVoice, subtitleStyle: nil, accentColor: selectedCursorColor.color)
+        }
+    }
+
     private func bindTranscriptionErrors() {
         transcriptionErrorCancellable = buddyDictationManager.$lastErrorMessage
             .compactMap { $0 }
@@ -737,6 +792,8 @@ final class CompanionManager: ObservableObject {
             // Without the API key, the speech model and the voice there is nothing to
             // answer with, so show the panel, which says what is missing
             guard hasAllAPIKeys && !isSpeechModelUnavailable && !isVoiceModelStillLoading else {
+                // The tour's card already says it is getting ready, and the panel would end the tour
+                guard !welcomeTour.isActive else { return }
                 NotificationCenter.default.post(name: .nudgeShowPanel, object: nil)
                 return
             }
@@ -760,16 +817,7 @@ final class CompanionManager: ObservableObject {
             // Whatever the pointer goes around from now on is what they're asking about
             screenTraceRecorder.startTracing()
 
-            // Dismiss the onboarding prompt if it's showing
-            if showOnboardingPrompt {
-                withAnimation(.easeOut(duration: 0.3)) {
-                    onboardingPromptOpacity = 0.0
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    self.showOnboardingPrompt = false
-                    self.onboardingPromptText = ""
-                }
-            }
+            welcomeTour.userStartedTalking()
 
             isPushToTalkShortcutHeld = true
 
@@ -821,9 +869,12 @@ final class CompanionManager: ObservableObject {
             guard !buddyDictationManager.isDictationInProgress else { return }
             // No API key is needed, only the speech model
             guard !isSpeechModelUnavailable else {
+                guard !welcomeTour.isActive else { return }
                 NotificationCenter.default.post(name: .nudgeShowPanel, object: nil)
                 return
             }
+            // Including a tour line that is still being made
+            tourNarrationTask?.cancel()
             // The microphone would pick up a reply being spoken
             if voiceState != .idle || voicePlayer.isPlaying {
                 cancelResponseInProgress()
@@ -867,6 +918,8 @@ final class CompanionManager: ObservableObject {
     private func typeDictatedText(_ spokenText: String) {
         // Only the length, as what was said is never logged
         NudgeLog.record("dictation: typing \(spokenText.count) characters")
+        // The tour's practice step shows the words on its card
+        if welcomeTour.takeDictation(spokenText) { return }
         Task {
             // The space keeps the next dictation from running into this one
             await FocusedAppTyper.type(spokenText + " ")
@@ -1381,6 +1434,9 @@ final class CompanionManager: ObservableObject {
         chatErrorMessage = nil
         dismissNotchError()
         hasUserStoppedSpeech = false
+        if shouldSpeakReply {
+            welcomeTour.userDidAsk()
+        }
         let requestKind = typedPointerLocation != nil ? "typed at the cursor" : shouldSpeakReply ? "spoken" : "typed"
         NudgeLog.record("request: \(requestKind), \(transcript.count) characters, model \(selectedModel)")
 
@@ -1785,6 +1841,7 @@ final class CompanionManager: ObservableObject {
         earlySpeechTask?.cancel()
         earlySpeechTask = nil
         textSpokenBeforeDrawing = nil
+        tourNarrationTask?.cancel()
         voicePlayer.stopPlayback()
         speechFollowingTask?.cancel()
         isSpeakingReply = false
@@ -2366,10 +2423,28 @@ final class CompanionManager: ObservableObject {
     /// Called by CompanionCursorView once the welcome message disappears. The buddy
     /// points at something on screen, then the push-to-talk prompt streams in
     /// after it has flown back to the cursor.
+    /// Said while the arrow introduces itself beside the pointer.
+    func narrateWelcome() {
+        narrateTourLine("hey, i'm nudge. i go where you go.")
+    }
+
+    /// Points at something real on the screen, then offers the tour.
     func startOnboardingDemo() {
         cancelOnboardingDemo()
+        narrateTourLine("and i can see your screen.")
         onboardingDemoTask = Task {
-            await performOnboardingDemoInteraction()
+            let pointingTask = Task { await performOnboardingDemoInteraction() }
+            // The offer matters more than the pointing, so a slow answer is given up on
+            let timeoutTask = Task {
+                try await Task.sleep(for: .seconds(6))
+                pointingTask.cancel()
+            }
+            await withTaskCancellationHandler {
+                await pointingTask.value
+            } onCancel: {
+                pointingTask.cancel()
+            }
+            timeoutTask.cancel()
 
             // The location is cleared when the buddy returns to the cursor
             while detectedElementScreenLocation != nil {
@@ -2378,46 +2453,13 @@ final class CompanionManager: ObservableObject {
             }
 
             guard !Task.isCancelled else { return }
-            startOnboardingPromptStream()
+            welcomeTour.offer()
         }
     }
 
     func cancelOnboardingDemo() {
         onboardingDemoTask?.cancel()
         onboardingDemoTask = nil
-    }
-
-    private func startOnboardingPromptStream() {
-        let message = "press control + option and introduce yourself"
-        onboardingPromptText = ""
-        showOnboardingPrompt = true
-        onboardingPromptOpacity = 0.0
-
-        withAnimation(.easeIn(duration: 0.4)) {
-            onboardingPromptOpacity = 1.0
-        }
-
-        var currentIndex = 0
-        Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { timer in
-            guard currentIndex < message.count else {
-                timer.invalidate()
-                // Auto-dismiss after 10 seconds
-                DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) {
-                    guard self.showOnboardingPrompt else { return }
-                    withAnimation(.easeOut(duration: 0.3)) {
-                        self.onboardingPromptOpacity = 0.0
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        self.showOnboardingPrompt = false
-                        self.onboardingPromptText = ""
-                    }
-                }
-                return
-            }
-            let index = message.index(message.startIndex, offsetBy: currentIndex)
-            self.onboardingPromptText.append(message[index])
-            currentIndex += 1
-        }
     }
 
     // MARK: - Onboarding Demo Interaction
