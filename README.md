@@ -7,6 +7,7 @@ An AI helper that lives at your Mac's notch. Hold **Control + Option**, ask a qu
 - **Points and draws:** the arrow flies to buttons and links on any monitor, and can circle, underline and write on your screen.
 - **Chalkboards:** sketches flowcharts, charts and function graphs in their own windows.
 - **3D models:** builds a model you can turn and click, part by part, or the surface of a math function.
+- **Pictures:** puts a photo from Wikipedia on a small card for quick reference.
 - **Sticky notes:** leaves shortcuts, steps and values on screen for later.
 - **Walkthroughs:** guides you through a task one step at a time, and moves on when you click the right spot.
 - **Chat:** type instead of talking. Past chats are saved on your Mac.
@@ -30,7 +31,7 @@ You need an Apple silicon Mac on macOS 14.2 or later, Xcode 16 or later, and API
 ## Privacy
 
 - Your speech is turned into text on your Mac, so the audio is never uploaded.
-- When you ask something, your question, recent messages, screenshots of your displays, and the names and positions of the front app's controls go to Anthropic. The text of spoken replies goes to ElevenLabs.
+- When you ask something, your question, recent messages, screenshots of your displays, and the names and positions of the front app's controls go to Anthropic. The text of spoken replies goes to ElevenLabs. When a picture is put up, the name being looked up goes to Wikipedia.
 - API keys are stored in your Mac's Keychain. Nudge has no server of its own.
 
 ## More

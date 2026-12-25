@@ -57,6 +57,8 @@ nonisolated struct DrawingReply {
     let chalkboardTitlesToClose: [String]
     /// The 3D models to build, change or take down, one for each model block.
     let modelRequests: [Model3DRequest]
+    /// Pictures to put up or take down, if any.
+    let pictureRequest: PictureRequest?
     /// Sticky notes to put up or take down, if any.
     let stickyNotes: StickyNotesRequest?
     /// The walkthrough step to do now, or that it is finished, if there is one.
@@ -70,13 +72,14 @@ nonisolated struct DrawingReply {
     private static let notesBlockName = "NOTES"
     private static let walkthroughBlockName = "STEP"
     private static let modelBlockName = "MODEL"
+    private static let pictureBlockName = "PICTURE"
     /// More than this would bury the screen in ink.
     private static let maximumMarkCount = 20
 
     /// What Claude has said before its first block, or nil while no block has
     /// started. Used on a reply that is still arriving.
     static func textBeforeDrawing(in partialReplyText: String) -> String? {
-        let openingRanges = [screenBlockName, chalkboardBlockName, notesBlockName, walkthroughBlockName, modelBlockName].compactMap {
+        let openingRanges = [screenBlockName, chalkboardBlockName, notesBlockName, walkthroughBlockName, modelBlockName, pictureBlockName].compactMap {
             partialReplyText.range(of: "[" + $0)
         }
         guard let firstOpeningIndex = openingRanges.map(\.lowerBound).min() else { return nil }
@@ -95,6 +98,10 @@ nonisolated struct DrawingReply {
         while let modelBlock = Self.removeBlock(named: Self.modelBlockName, from: &remainingText) {
             modelBlocks.append(modelBlock)
         }
+        var pictureBlocks: [String] = []
+        while let pictureBlock = Self.removeBlock(named: Self.pictureBlockName, from: &remainingText) {
+            pictureBlocks.append(pictureBlock)
+        }
         let notesBlock = Self.removeBlock(named: Self.notesBlockName, from: &remainingText)
         let walkthroughBlock = Self.removeBlock(named: Self.walkthroughBlockName, from: &remainingText)
 
@@ -108,10 +115,12 @@ nonisolated struct DrawingReply {
         }
 
         modelRequests = modelBlocks.compactMap { Model3DRequest(block: $0) }
+        // Several picture blocks are read as one
+        pictureRequest = PictureRequest(block: pictureBlocks.joined(separator: "\n"))
         stickyNotes = notesBlock.flatMap { StickyNotesRequest(block: $0) }
         walkthroughReply = walkthroughBlock.flatMap { WalkthroughReply(block: $0) }
 
-        let blocks = ([screenBlock] + chalkboardBlocks + modelBlocks + [notesBlock, walkthroughBlock]).compactMap { $0 }
+        let blocks = ([screenBlock] + chalkboardBlocks + modelBlocks + pictureBlocks + [notesBlock, walkthroughBlock]).compactMap { $0 }
         drawingBlock = blocks.isEmpty ? nil : blocks.joined(separator: "\n")
 
         let screenBlockLines = (screenBlock ?? "").split(whereSeparator: \.isNewline).map {

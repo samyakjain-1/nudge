@@ -29,6 +29,7 @@ There is no server of our own. The user's Anthropic and ElevenLabs API keys are 
 |---------|----------|-----|
 | Claude vision + streaming chat | `api.anthropic.com/v1/messages` | Anthropic, `x-api-key` header |
 | Text-to-speech | `api.elevenlabs.io/v1/text-to-speech/{voiceId}` | ElevenLabs, `xi-api-key` header |
+| Reference pictures | `en.wikipedia.org/w/api.php` and `*.wikimedia.org` | none |
 
 Keys are typed into the notch panel, stored by `KeychainAPIKeyStore`, and read on every request. Never put a key in Info.plist, UserDefaults, a log or the repo.
 
@@ -56,6 +57,8 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 
 **3D Models**: A reply can instead end with `[MODEL]` blocks that say what to build (`title`, `build`, `keep`, `close`). The model that talks makes no shapes: `Model3DWindowManager` sends the build line to Claude Sonnet 5.6 (`Model3DBuilder`, effort `low`, server-side fallback, asked once without it if the API rejects it), which streams back one shape per line (`Model3DContent` parses them, lines it can't read are skipped). Each part is added to a SceneKit scene as its line arrives. `Model3DGeometry` makes the shapes with rounded edges, and draws `surface:` formulas of x and y itself, with `FunctionPlot`'s parser and no second request. A change sends the current part lines back with the instruction, and the old model stays up until the first new part arrives. Models open in floating panels, three at most, placed like chalkboards; dragging the title bar moves one, dragging the model turns it, and clicking a part highlights it. The system prompt then lists the models that are up, where each part's middle is in screenshot pixels and which part was clicked, so "what is this?" works. Part lines are saved with the chat (`SavedChat.modelTexts`, optional so older chats still load).
 
+**Pictures**: A reply can also end with a `[PICTURE]` block, alone or beside any other block, with a `find:` line for each picture (four at most), or `close:`. `WikipediaPictureSearch` asks the English Wikipedia for the lead picture of the best matching article; an article whose title shares no word with what was asked is refused, only free-licensed pictures come back, and only https addresses on wikimedia.org and wikipedia.org are used. No key is needed. The User-Agent names the app and holds no contact details, so Wikimedia allows about 10 requests a minute (200 with a contact link). Lookups start when the reply is in, before speech, and `PictureWindowManager` puts up one floating card each (title, picture, link to the article), keeping clear of `keep:` areas and Nudge's other windows, or at the right of the screen. Cards are in screenshots, are listed in the system prompt, stay until closed like sticky notes, and nothing is written to disk. The log never holds the search words.
+
 **Sticky Notes**: A `[NOTES]…[/NOTES]` block puts up paper notes, one small floating panel each (shared helpers in `FloatingWindowSupport`). Claude decides when to use them, for things the user will need again after the reply (shortcuts, steps, values, deadlines); the user is not asked. Claude gives the box a note is about; `StickyNotePlacement` puts the note beside it without covering it or other notes, or in a corner when there is no box. Notes stay until closed (close button, or Esc after clicking one), add to those already up unless the block says `clear`, and are capped at eight.
 
 **Walkthroughs**: When the user asks to be guided through something, Claude ends each reply with a `[STEP]` block: one step, with the box to click (`click`), or `done`. The app circles the box, and a click inside it (global mouse monitor, 8 points of tolerance) waits until the front window's controls read the same twice (4s at most), then sends a new screenshot by itself as "I clicked it."; `Walkthrough.descriptionForClaude` tells Claude which step that was. The same title again means the step is not done. Steps without a `click` line (typing, anything hard to undo) wait for Next. Clicks stop moving on after 15 requests in a row or 3 clicks that did not finish a step, until the user presses Next or speaks. During a walkthrough the closed notch shows the step number, Next and Stop, and hovering doesn't open the panel (clicking does); Home shows the step's title. Esc, Stop, saying "stop" or leaving the chat ends it. A click elsewhere or a scroll clears the circle but not the step. The log gets step numbers only.
@@ -73,7 +76,7 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 | File | Lines | Purpose |
 |------|-------|---------|
 | `NudgeApp.swift` | ~76 | App entry point. Uses `@NSApplicationDelegateAdaptor` with `CompanionAppDelegate` which creates `NotchPanelManager` and starts `CompanionManager`. No main window — the app lives entirely at the notch. |
-| `CompanionManager.swift` | ~1956 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, ElevenLabs TTS, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
+| `CompanionManager.swift` | ~2022 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, ElevenLabs TTS, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
 | `FunctionPlot.swift` | ~422 | Reads a `plot:` line, evaluates the function and cuts its curve into the pieces that fit on a graph. |
 | `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
 | `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
@@ -100,6 +103,9 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 | `ChalkboardWindow.swift` | ~513 | The chalkboard panels, which boards a reply opens, updates or replaces, and their SwiftUI view. |
 | `FloatingWindowSupport.swift` | ~98 | The non-activating floating panel, first-click hosting view and window drag area used by the chalkboard and sticky notes. |
 | `Walkthrough.swift` | ~180 | The `[STEP]` block parser, the walkthrough under way and when a click moves it on. |
+| `PictureContent.swift` | ~55 | The `[PICTURE]` block parser. |
+| `WikipediaPictureSearch.swift` | ~129 | Finds the article picture for a few words on Wikipedia. |
+| `PictureWindows.swift` | ~314 | The picture cards: looking up, placing, closing and what Claude is told about them. |
 | `StickyNoteContent.swift` | ~163 | The `[NOTES]` block parser and where each note goes. |
 | `StickyNoteWindows.swift` | ~144 | Sticky note panels and their SwiftUI view. |
 | `Model3DContent.swift` | ~253 | The `[MODEL]` block parser and the one-line-per-shape format of a model's parts. |

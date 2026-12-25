@@ -214,6 +214,7 @@ final class CompanionManager: ObservableObject {
 
     let chalkboardWindowManager = ChalkboardWindowManager()
     let stickyNoteWindowManager = StickyNoteWindowManager()
+    let pictureWindowManager = PictureWindowManager()
     let model3DWindowManager = Model3DWindowManager()
     private var screenDrawingShownDate = Date.distantPast
     private var screenDrawingDismissalMonitor: Any?
@@ -457,6 +458,7 @@ final class CompanionManager: ObservableObject {
         chalkboardWindowManager.closeAll()
         stickyNoteWindowManager.closeAll()
         model3DWindowManager.closeAll()
+        pictureWindowManager.closeAll()
         currentResponseTask = nil
         shortcutTransitionCancellable?.cancel()
         escapeKeyCancellable?.cancel()
@@ -835,7 +837,25 @@ final class CompanionManager: ObservableObject {
     - without coordinates, the note goes in a corner. use that for anything not about a spot on their screen.
     - keep each note to a dozen words at most, and use six notes at most.
     - new notes are added to the ones already up. a line saying only clear removes the old ones, either before new notes or by itself.
-    - use only one kind of block in a reply: draw, board, model or notes.
+    - use only one kind of block in a reply: draw, board, model or notes. a picture block may go with any of them.
+
+    pictures:
+    you can also put up a photo from wikipedia on a small card. use it when they ask to see what something real looks like, and when a photo would help with what you're explaining or modeling, like an animal, a place, a landmark, a painting, a car or an organ. don't use it for things already on their screen, app interfaces, abstract ideas, or small talk.
+
+    when you put up a 3d model of something real, like a car, an organ, an animal or a landmark, put up its picture as well, with both blocks in the same reply.
+
+    [PICTURE]
+    keep: x1,y1 x2,y2
+    find: the name of a wikipedia article
+    [/PICTURE]
+
+    - the find line is only the name of the thing as wikipedia titles it, like "ferrari sf-24" or "red panda". extra words like "front view", "photo" or "diagram" bring back the wrong article or nothing.
+    - never put private things from their screen in a find line.
+    - several find lines put up several cards, four at most.
+    - you don't see the picture before it goes up, so don't describe what is in it. say in a few words that you're putting it up, and never read the block aloud.
+    - cards that are up are in the screenshots and listed at the very end.
+    - to take one down, a line that says close: and its title as listed, or close: all.
+    - keep works as it does for the board.
 
     3d models:
     you can also put up a 3d model in its own window, which they turn by dragging and click to pick out parts. use it when they ask for a 3d model or to see something in 3d, or when the shape or how the parts fit together is the point, like an organ, a molecule, an engine or a piece of furniture. flat diagrams, charts and graphs of y against x stay on the board.
@@ -1092,18 +1112,19 @@ final class CompanionManager: ObservableObject {
                 // Capture all connected screens so the AI has full context
                 let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG(
                     visibleOwnWindows: chalkboardWindowManager.panels + stickyNoteWindowManager.panels
-                        + model3DWindowManager.panels
+                        + model3DWindowManager.panels + pictureWindowManager.panels
                 )
 
                 guard !Task.isCancelled else { return }
                 NudgeLog.record("captured \(screenCaptures.count) screen(s), sending to Claude")
 
-                // Controls underneath a board or a model are not there as far as the user can see
+                // Controls underneath a board, model or picture are not there as far as the user can see
                 let frontWindowControls = await controlsTask.value.filter { control in
                     let mainScreenHeight = NSScreen.screens.first?.frame.maxY ?? 0
                     let controlCenter = CGPoint(x: control.frame.midX, y: mainScreenHeight - control.frame.midY)
                     return chalkboardWindowManager.boardFrames(containingAnyOf: [controlCenter]).isEmpty
                         && model3DWindowManager.frames(containingAnyOf: [controlCenter]).isEmpty
+                        && pictureWindowManager.frames(containingAnyOf: [controlCenter]).isEmpty
                 }
                 let mainScreenHeight = NSScreen.screens.first?.frame.maxY ?? 0
                 var isControlListIncluded = false
@@ -1138,6 +1159,9 @@ final class CompanionManager: ObservableObject {
                 systemPrompt += "\n\n" + chalkboardWindowManager.descriptionForClaude(in: screenCaptures)
                 if let modelDescription = model3DWindowManager.descriptionForClaude(in: screenCaptures) {
                     systemPrompt += "\n\n" + modelDescription
+                }
+                if let pictureDescription = pictureWindowManager.descriptionForClaude(in: screenCaptures) {
+                    systemPrompt += "\n\n" + pictureDescription
                 }
                 systemPrompt += Self.webSearchPromptAddition(today: Date())
                 if let walkthrough {
@@ -1248,6 +1272,9 @@ final class CompanionManager: ObservableObject {
 
                 print("🧠 Conversation history: \(conversationHistory.count) exchanges")
 
+                // Fetched while the voice gets ready, so they are not waited for twice
+                let pictureLookups = pictureWindowManager.startLooking(for: drawingReply.pictureRequest?.searchWords ?? [])
+
                 // Play the response via TTS. Keep the spinner (processing state)
                 // until the audio actually starts playing, then switch to responding.
                 if !shouldSpeakReply {
@@ -1269,6 +1296,10 @@ final class CompanionManager: ObservableObject {
                 }
                 if !drawingReply.modelRequests.isEmpty {
                     showModels(drawingReply.modelRequests, screenCaptures: screenCaptures)
+                }
+                // After the boards and models, which they keep clear of
+                if let pictureRequest = drawingReply.pictureRequest {
+                    showPictures(pictureRequest, lookups: pictureLookups, screenCaptures: screenCaptures)
                 }
                 if let walkthroughReply = drawingReply.walkthroughReply {
                     showWalkthrough(
@@ -1574,7 +1605,7 @@ final class CompanionManager: ObservableObject {
             closing: titlesToClose,
             on: screen,
             penColor: selectedCursorColor.color,
-            keptAreas: keptAreas + model3DWindowManager.panels.map(\.frame)
+            keptAreas: keptAreas + (model3DWindowManager.panels + pictureWindowManager.panels).map(\.frame)
         )
         saveCurrentChat()
     }
@@ -1593,18 +1624,46 @@ final class CompanionManager: ObservableObject {
                 screenshotHeightInPixels: capture.screenshotHeightInPixels
             )
         }
-        let boardFrames = chalkboardWindowManager.panels.map(\.frame)
+        let otherWindowFrames = (chalkboardWindowManager.panels + pictureWindowManager.panels).map(\.frame)
         // A model of this chat that is not up yet is put back first, so that a
         // change to it starts from what it was
         let requestedTitles = requests.filter(\.asksForModel).compactMap { $0.title?.lowercased() }
         modelTextsWaitingToBeShown.removeAll { savedText in
             guard let title = Model3DWindowManager.title(ofSavedText: savedText)?.lowercased(),
                   requestedTitles.contains(title) else { return false }
-            model3DWindowManager.restore(savedText: savedText, on: screen, otherFrames: boardFrames)
+            model3DWindowManager.restore(savedText: savedText, on: screen, otherFrames: otherWindowFrames)
             return true
         }
-        model3DWindowManager.show(requests, on: screen, keptAreas: keptAreas, otherFrames: boardFrames)
+        model3DWindowManager.show(requests, on: screen, keptAreas: keptAreas, otherFrames: otherWindowFrames)
         saveCurrentChat()
+    }
+
+    private func showPictures(
+        _ request: PictureRequest,
+        lookups: [PictureWindowManager.Lookup],
+        screenCaptures: [CompanionScreenCapture]
+    ) {
+        let mouseLocation = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) ?? NSScreen.main else {
+            return
+        }
+        let keptAreas: [CGRect] = request.keptAreas.compactMap { keptArea in
+            guard let capture = Self.screenCapture(numbered: keptArea.screenNumber, in: screenCaptures) else { return nil }
+            return ChalkboardPlacer.screenRect(
+                forScreenshotBox: keptArea.box,
+                displayFrame: capture.displayFrame,
+                screenshotWidthInPixels: capture.screenshotWidthInPixels,
+                screenshotHeightInPixels: capture.screenshotHeightInPixels
+            )
+        }
+        NudgeLog.record("showing \(lookups.count) picture(s), closing \(request.titlesToClose.count)")
+        pictureWindowManager.show(
+            lookups,
+            closing: request.titlesToClose,
+            on: screen,
+            keptAreas: keptAreas,
+            otherFrames: (chalkboardWindowManager.panels + model3DWindowManager.panels + stickyNoteWindowManager.panels).map(\.frame)
+        )
     }
 
     private func showStickyNotes(_ request: StickyNotesRequest, on screenCapture: CompanionScreenCapture) {
@@ -1634,7 +1693,11 @@ final class CompanionManager: ObservableObject {
             )
         }
         NudgeLog.record("showing \(notes.count) sticky note(s)")
-        stickyNoteWindowManager.show(notes, on: screen, avoiding: model3DWindowManager.panels.map(\.frame))
+        stickyNoteWindowManager.show(
+            notes,
+            on: screen,
+            avoiding: (model3DWindowManager.panels + pictureWindowManager.panels).map(\.frame)
+        )
     }
 
     private func showScreenDrawing(_ marks: [ScreenDrawingMark], on screenCapture: CompanionScreenCapture) {
@@ -1677,6 +1740,7 @@ final class CompanionManager: ObservableObject {
         }
         let markedWindowFrames = chalkboardWindowManager.boardFrames(containingAnyOf: markCenters)
             + model3DWindowManager.frames(containingAnyOf: markCenters)
+            + pictureWindowManager.frames(containingAnyOf: markCenters)
         drawing.undimmedBoardFrames = markedWindowFrames.map { boardFrame in
             CGRect(
                 x: boardFrame.minX - displayFrame.minX,
@@ -1731,14 +1795,16 @@ final class CompanionManager: ObservableObject {
             }
         }
 
-        // Dragging or closing a board, or turning a model, leaves marks on it in
+        // Dragging or closing a board or picture, or turning a model, leaves marks on it in
         // the wrong place too
         if let boardClickMonitor {
             NSEvent.removeMonitor(boardClickMonitor)
         }
         boardClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             MainActor.assumeIsolated {
-                if let self, (self.chalkboardWindowManager.panels + self.model3DWindowManager.panels).contains(where: { $0 === event.window }) {
+                let windowsThatCanHoldMarks = (self?.chalkboardWindowManager.panels ?? [])
+                    + (self?.model3DWindowManager.panels ?? []) + (self?.pictureWindowManager.panels ?? [])
+                if let self, windowsThatCanHoldMarks.contains(where: { $0 === event.window }) {
                     self.clearScreenDrawing()
                 }
             }
