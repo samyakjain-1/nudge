@@ -19,10 +19,10 @@ You need an Apple silicon Mac on macOS 14.2 or later, Xcode 16 or later, and API
 1. Open the project:
 
    ```bash
-   open leanring-buddy.xcodeproj
+   open Nudge.xcodeproj
    ```
 
-2. Choose the `leanring-buddy` scheme, set your signing team, and press **Cmd + R**.
+2. Choose the `Nudge` scheme, set your signing team, and press **Cmd + R**.
 3. Hover over the notch to open the panel. Grant the permissions it asks for and add your API keys.
 4. Wait for the speech model to download (about 600 MB, first launch only).
 
