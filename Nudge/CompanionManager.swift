@@ -234,6 +234,13 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    /// True from the dictation keys going down until the words are transcribed.
+    @Published private(set) var isDictatingToApp = false
+    /// True while the dictation keys are held down and being listened to.
+    @Published private(set) var isHoldingToDictate = false
+    private var pendingDictationStartTask: Task<Void, Never>?
+    private var dictationTransitionCancellable: AnyCancellable?
+
     /// The marker drawing currently on screen, if any.
     @Published private(set) var screenDrawing: ScreenDrawing?
     /// True while the pointer is away tracing a drawing, so the one that follows
@@ -508,6 +515,7 @@ final class CompanionManager: ObservableObject {
         pictureWindowManager.closeAll()
         currentResponseTask = nil
         shortcutTransitionCancellable?.cancel()
+        dictationTransitionCancellable?.cancel()
         escapeKeyCancellable?.cancel()
         voiceStateCancellable?.cancel()
         audioPowerCancellable?.cancel()
@@ -634,6 +642,7 @@ final class CompanionManager: ObservableObject {
                     self.voiceState = .processing
                 } else {
                     self.voiceState = .idle
+                    self.isDictatingToApp = false
                     // If the user pressed and released the hotkey without
                     // saying anything, no response task runs — schedule the
                     // transient hide here so the overlay doesn't get stuck.
@@ -653,6 +662,13 @@ final class CompanionManager: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] transition in
                 self?.handleShortcutTransition(transition)
+            }
+
+        dictationTransitionCancellable = globalPushToTalkShortcutMonitor
+            .dictationTransitionPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] transition in
+                self?.handleDictationTransition(transition)
             }
 
         escapeKeyCancellable = globalPushToTalkShortcutMonitor
@@ -749,6 +765,67 @@ final class CompanionManager: ObservableObject {
             buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
         case .none:
             break
+        }
+    }
+
+    // MARK: - Dictation
+
+    /// Dictation shares the microphone and speech model with push-to-talk, but
+    /// the words are typed into the app in front and nothing goes to Claude.
+    private func handleDictationTransition(_ transition: DictationShortcut.Transition) {
+        switch transition {
+        case .pressed:
+            guard !buddyDictationManager.isDictationInProgress else { return }
+            // No API key is needed, only the speech model
+            guard !isSpeechModelUnavailable else {
+                NotificationCenter.default.post(name: .nudgeShowPanel, object: nil)
+                return
+            }
+            // The microphone would pick up a reply being spoken
+            if voiceState != .idle || voicePlayer.isPlaying {
+                cancelResponseInProgress()
+                pendingUserMessage = nil
+                voiceState = .idle
+            }
+
+            isDictatingToApp = true
+            isHoldingToDictate = true
+            pendingDictationStartTask?.cancel()
+            pendingDictationStartTask = Task {
+                await buddyDictationManager.startPushToTalkFromKeyboardShortcut(
+                    currentDraftText: "",
+                    updateDraftText: { _ in },
+                    submitDraftText: { [weak self] spokenText in
+                        self?.typeDictatedText(spokenText)
+                    }
+                )
+            }
+        case .released:
+            guard isHoldingToDictate else { return }
+            isHoldingToDictate = false
+            pendingDictationStartTask?.cancel()
+            buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
+            // Let go before recording began, so nothing will report back
+            if !buddyDictationManager.isDictationInProgress {
+                isDictatingToApp = false
+            }
+        case .cancelled:
+            guard isHoldingToDictate else { return }
+            isHoldingToDictate = false
+            isDictatingToApp = false
+            pendingDictationStartTask?.cancel()
+            buddyDictationManager.cancelCurrentDictation(preserveDraftText: false)
+        case .none:
+            break
+        }
+    }
+
+    private func typeDictatedText(_ spokenText: String) {
+        // Only the length, as what was said is never logged
+        NudgeLog.record("dictation: typing \(spokenText.count) characters")
+        Task {
+            // The space keeps the next dictation from running into this one
+            await FocusedAppTyper.type(spokenText + " ")
         }
     }
 

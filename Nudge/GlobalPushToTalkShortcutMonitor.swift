@@ -14,6 +14,8 @@ import Foundation
 
 final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     let shortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
+    /// The second shortcut, held to dictate into the app in front.
+    let dictationTransitionPublisher = PassthroughSubject<DictationShortcut.Transition, Never>()
     /// Fires when Esc is pressed in any app. The key still reaches that app.
     let escapeKeyPublisher = PassthroughSubject<Void, Never>()
 
@@ -24,6 +26,8 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     /// Published so the overlay can hide immediately on key release without
     /// waiting for the async dictation state pipeline to catch up.
     @Published private(set) var isShortcutCurrentlyPressed = false
+    private var dictationPressDate: Date?
+    private var previousModifierFlags: CGEventFlags = []
 
     deinit {
         stop()
@@ -36,7 +40,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         // refreshAllPermissions → start() every few seconds.
         guard globalEventTap == nil else { return }
 
-        let monitoredEventTypes: [CGEventType] = [.flagsChanged, .keyDown, .keyUp]
+        let monitoredEventTypes: [CGEventType] = [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown]
         let eventMask = monitoredEventTypes.reduce(CGEventMask(0)) { currentMask, eventType in
             currentMask | (CGEventMask(1) << eventType.rawValue)
         }
@@ -87,6 +91,8 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
 
     func stop() {
         isShortcutCurrentlyPressed = false
+        dictationPressDate = nil
+        previousModifierFlags = []
 
         if let globalEventTapRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), globalEventTapRunLoopSource, .commonModes)
@@ -109,6 +115,14 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
             }
             return Unmanaged.passUnretained(event)
         }
+
+        // The words being typed for a dictation are not the user pressing keys
+        guard event.getIntegerValueField(.eventSourceUserData) != FocusedAppTyper.eventMarker else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        // Before the other shortcut, so a dictation is dropped before that one starts
+        handleDictationShortcut(eventType: eventType, event: event)
 
         let eventKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
         let escapeKeyCode: UInt16 = 53
@@ -135,5 +149,33 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         }
 
         return Unmanaged.passUnretained(event)
+    }
+
+    private func handleDictationShortcut(eventType: CGEventType, event: CGEvent) {
+        var transition = DictationShortcut.transition(
+            for: eventType,
+            modifierFlags: event.flags,
+            previousModifierFlags: previousModifierFlags,
+            isHeld: dictationPressDate != nil
+        )
+        if eventType == .flagsChanged {
+            previousModifierFlags = event.flags
+        }
+
+        switch transition {
+        case .none:
+            return
+        case .pressed:
+            dictationPressDate = Date()
+        case .released:
+            if let dictationPressDate,
+               DictationShortcut.wasOtherInputUsed(duringLast: Date().timeIntervalSince(dictationPressDate)) {
+                transition = .cancelled
+            }
+            dictationPressDate = nil
+        case .cancelled:
+            dictationPressDate = nil
+        }
+        dictationTransitionPublisher.send(transition)
     }
 }

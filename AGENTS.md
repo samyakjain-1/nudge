@@ -48,6 +48,8 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 
 **Circle, Then Ask**: While the push-to-talk keys are held, `ScreenTraceRecorder` follows the mouse pointer (no click, which would reach the app underneath) and the overlay shows the path in the arrow color once it is long enough to be deliberate (150 points, spanning 40). On release it is drawn onto the screenshot of each display it crosses, its box is added to that screen's label, and the system prompt says to read "this" as what was traced. The line goes when the reply is in, on Esc, on the next request, or if nothing was said. Typed messages never carry one, and it is not kept in history.
 
+**Dictation**: Holding command + shift types what is said into the app in front (`DictationShortcut`, `FocusedAppTyper`). It uses the same microphone and speech model as push-to-talk, needs no API key, and sends nothing to Claude; a reply in progress is stopped so the microphone doesn't hear it. Because many shortcuts start with those keys, another key or a click cancels it, and on release the hardware's last key and click times are checked too, for shortcuts macOS keeps from the event tap. The words are typed as keyboard events carrying Unicode text, with a space after, so the clipboard is left alone; the events are marked so Nudge's own tap ignores them. The closed notch says "Dictating". The log gets the length only.
+
 **Web Search**: Spoken and typed requests give Claude Anthropic's server-side web search tool (`web_search_20250305`, three searches at most; $10 per 1,000 plus tokens), and Claude decides when to use it. The system prompt gets today's date and tells it not to announce searches, read out addresses or put private things from the screen in a query. Only the reply's text is kept, so citations and results are not shown or sent back as history. If the account has web search turned off, the request is retried without it. The log records that a search happened, never the query.
 
 **Front App Controls**: Each request also tells Claude the names, centers and sizes (in screenshot pixels) of the buttons, links, fields and menu bar titles in the front app's focused window, read through Accessibility, so it can point without estimating. The list is added to that screen's image label and is not kept in history. `FrontWindowControlReader` starts when the push-to-talk keys are released (so positions match the screenshot), runs off the main thread, stops after 1.5s or 150 controls, and leaves out typed text. Only the count and time are logged. Chromium browsers get `AXEnhancedUserInterface` turned on so they describe their pages.
@@ -85,7 +87,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | File | Lines | Purpose |
 |------|-------|---------|
 | `NudgeApp.swift` | ~76 | App entry point. Uses `@NSApplicationDelegateAdaptor` with `CompanionAppDelegate` which creates `NotchPanelManager` and starts `CompanionManager`. No main window — the app lives entirely at the notch. |
-| `CompanionManager.swift` | ~2161 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, the spoken voice, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
+| `CompanionManager.swift` | ~2321 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, the spoken voice, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
 | `FunctionPlot.swift` | ~422 | Reads a `plot:` line, evaluates the function and cuts its curve into the pieces that fit on a graph. |
 | `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
 | `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
@@ -103,6 +105,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `DockPreviewSystem.swift` | ~224 | Which Dock icon is under the pointer, pictures of that app's windows, and bringing one forward. |
 | `DockPreviewView.swift` | ~181 | The preview cards and where the panel goes for a Dock at the bottom or a side. |
 | `NudgeLog.swift` | ~184 | The log file, crash and exception recording, and the main thread freeze watchdog. |
+| `AppDictation.swift` | ~105 | The dictation shortcut and typing the words into the app in front. |
 | `ScreenTrace.swift` | ~238 | The line the pointer traces while the keys are held: recording it, showing it and drawing it onto the screenshot. |
 | `ScreenDrawing.swift` | ~176 | The marker drawing's marks and the parser for the `[DRAW]` block at the end of a reply. |
 | `PenAnimation.swift` | ~198 | The timing that makes the pointer trace each stroke, and the pointer it draws with. |
@@ -136,7 +139,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `OpenAIAudioTranscriptionProvider.swift` | ~317 | Upload-based transcription provider. Buffers push-to-talk audio locally, uploads as WAV on release, returns finalized transcript. |
 | `AppleSpeechTranscriptionProvider.swift` | ~147 | Local fallback transcription provider backed by Apple's Speech framework. |
 | `BuddyAudioConversionSupport.swift` | ~108 | Audio conversion helpers. Converts live mic buffers to PCM16 mono audio and builds WAV payloads for upload-based providers. |
-| `GlobalPushToTalkShortcutMonitor.swift` | ~139 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions. |
+| `GlobalPushToTalkShortcutMonitor.swift` | ~181 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions. |
 | `ClaudeAPI.swift` | ~365 | Claude vision API client with streaming (SSE), and the words-only request that builds 3D models. TLS warmup optimization, image MIME detection, conversation history support. |
 | `PhononVoiceModel.swift` | ~115 | Downloads, loads and runs the Phonon voice model through FluidAudio. Publishes the load status the panel shows. |
 | `PhononVoicePlayer.swift` | ~265 | Speaks a reply sentence by sentence and estimates when each word is said. |

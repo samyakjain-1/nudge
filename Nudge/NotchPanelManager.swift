@@ -127,6 +127,12 @@ private struct NotchTabView: View {
                     CursorWaveformView(cursorColor: cursorColor, audioPowerLevel: companionManager.currentAudioPowerLevel)
                 } else if notchTabState.activity == .thinking {
                     CursorSpinnerView(cursorColor: cursorColor)
+                } else if notchTabState.activity == .dictating {
+                    if companionManager.isHoldingToDictate {
+                        CursorWaveformView(cursorColor: cursorColor, audioPowerLevel: companionManager.currentAudioPowerLevel)
+                    } else {
+                        CursorSpinnerView(cursorColor: cursorColor)
+                    }
                 } else if notchTabState.activity == .walkthrough, let walkthrough = companionManager.walkthrough {
                     Text("Step \(walkthrough.stepNumber)")
                         .font(.system(size: 12, weight: .medium))
@@ -426,8 +432,9 @@ final class NotchPanelManager: NSObject {
 
     private func observeNotchActivity() {
         notchActivityCancellable = companionManager.$isPushToTalkShortcutHeld
-            .combineLatest(companionManager.$voiceState, companionManager.$walkthrough)
-            .map { isShortcutHeld, voiceState, walkthrough -> NotchActivity? in
+            .combineLatest(companionManager.$voiceState, companionManager.$walkthrough, companionManager.$isDictatingToApp)
+            .map { isShortcutHeld, voiceState, walkthrough, isDictatingToApp -> NotchActivity? in
+                if isDictatingToApp { return .dictating }
                 // The held keys count as listening before the microphone is ready
                 if isShortcutHeld || voiceState == .listening { return .listening }
                 if voiceState == .processing { return .thinking }

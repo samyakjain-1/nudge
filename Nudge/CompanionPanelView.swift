@@ -255,7 +255,7 @@ struct CompanionPanelView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(DS.Colors.textPrimary)
 
-                    Text("Hold ⌃ ⌥ to talk")
+                    Text("Hold ⌃ ⌥ to talk, ⌘ ⇧ to dictate")
                         .font(.system(size: 12))
                         .foregroundColor(DS.Colors.textTertiary)
                 }
