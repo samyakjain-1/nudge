@@ -16,7 +16,7 @@ import SwiftUI
 final class PhononVoicePlayer {
     /// One player per sentence, each set to start where the one before ends.
     /// Kept alive so their audio finishes playing.
-    private var sentencePlayers: [AVAudioPlayer] = []
+    private var sentencePlayers: [(player: AVAudioPlayer, secondsIntoSpeech: TimeInterval)] = []
     private var generationTask: Task<Void, Never>?
     /// Both on the `CACurrentMediaTime` clock. Nil before anything is spoken.
     private var speechStartTime: CFTimeInterval?
@@ -35,13 +35,23 @@ final class PhononVoicePlayer {
 
     /// Whether speech is currently playing back.
     var isPlaying: Bool {
-        speechStartTime != nil && (isMakingSpeech || CACurrentMediaTime() < speechEndTime)
+        speechStartTime != nil
+            && (isMakingSpeech || CACurrentMediaTime() < speechEndTime || sentencePlayers.last?.player.isPlaying == true)
     }
 
     /// The voice's position, or nil when it is not playing.
     var playbackTime: TimeInterval? {
         guard isPlaying, let speechStartTime else { return nil }
-        return CACurrentMediaTime() - speechStartTime
+        // Asked of the player itself: sound starts a little after it is asked
+        // for, so going by the clock would run ahead of the voice
+        if let sounding = sentencePlayers.last(where: { $0.player.isPlaying && $0.player.currentTime > 0 }) {
+            return sounding.secondsIntoSpeech + sounding.player.currentTime
+        }
+        // Between two sentences, or before the first is heard
+        let secondsByTheClock = CACurrentMediaTime() - speechStartTime
+        return sentencePlayers
+            .map { $0.secondsIntoSpeech + $0.player.duration }
+            .last { $0 <= secondsByTheClock } ?? 0
     }
 
     /// Speaks `text`, returning once the first sentence is playing.
@@ -92,7 +102,7 @@ final class PhononVoicePlayer {
         speechNumber += 1
         generationTask?.cancel()
         generationTask = nil
-        sentencePlayers.forEach { $0.stop() }
+        sentencePlayers.forEach { $0.player.stop() }
         sentencePlayers = []
         speechStartTime = nil
         isMakingSpeech = false
@@ -120,7 +130,7 @@ final class PhononVoicePlayer {
         let speechStartTime = speechStartTime ?? startTime
         self.speechStartTime = speechStartTime
         speechEndTime = startTime + player.duration
-        sentencePlayers.append(player)
+        sentencePlayers.append((player: player, secondsIntoSpeech: startTime - speechStartTime))
         spokenWords += SpokenWordEstimate.words(
             in: sentence,
             samples: samples,
@@ -139,11 +149,23 @@ final class PhononVoicePlayer {
 }
 
 /// The voice model does not say when it reaches each word, so this works it out
-/// from the sound: the words share the time between the first and last sound, a
-/// longer word taking longer, with room left for the pause after punctuation.
+/// from the sound. Words are shared over the time there is sound, a longer word
+/// taking longer, and the word after punctuation starts when the voice comes
+/// back from the pause it made there.
 nonisolated enum SpokenWordEstimate {
-    /// Quieter than this is silence.
-    private static let silenceLevel: Float = 0.01
+    /// A part of the audio with sound in it, between two pauses.
+    private struct Stretch {
+        var startTime: TimeInterval
+        var endTime: TimeInterval
+        var duration: TimeInterval { endTime - startTime }
+    }
+
+    private static let windowSeconds = 0.01
+    /// Quieter than this share of the loudest moment is a pause.
+    private static let quietFraction: Float = 0.08
+    private static let shortestPauseSeconds = 0.1
+    /// How far from where a pause is expected to look for it.
+    private static let pauseSearchSeconds = 0.5
 
     static func words(
         in sentence: String,
@@ -152,28 +174,92 @@ nonisolated enum SpokenWordEstimate {
         startingAt sentenceStartTime: TimeInterval
     ) -> [SubtitleWord] {
         let texts = sentence.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !texts.isEmpty else { return [] }
-
-        let firstSoundIndex = samples.firstIndex { abs($0) > silenceLevel } ?? 0
-        let lastSoundIndex = samples.lastIndex { abs($0) > silenceLevel } ?? max(0, samples.count - 1)
-        let soundStartTime = sentenceStartTime + Double(firstSoundIndex) / samplesPerSecond
-        let soundSeconds = Double(max(0, lastSoundIndex - firstSoundIndex)) / samplesPerSecond
-
-        let spokenWeights = texts.map { text in
+        let stretches = stretchesOfSound(in: samples, samplesPerSecond: samplesPerSecond)
+        guard !texts.isEmpty, !stretches.isEmpty else {
+            return texts.map { SubtitleWord(text: $0, startTime: sentenceStartTime) }
+        }
+        let weights = texts.map { text in
             // A digit is said as a whole word or more
             text.reduce(1.0) { $0 + ($1.isNumber ? 4 : ($1.isLetter ? 1 : 0)) }
         }
-        let pauseWeights = texts.enumerated().map { index, text in
-            guard index < texts.count - 1, let lastCharacter = text.last else { return 0.0 }
-            return ",;:.!?—".contains(lastCharacter) ? 4.0 : 0
-        }
-        let totalWeight = spokenWeights.reduce(0, +) + pauseWeights.reduce(0, +)
 
-        var weightSoFar = 0.0
-        return texts.indices.map { index in
-            let word = SubtitleWord(text: texts[index], startTime: soundStartTime + soundSeconds * weightSoFar / totalWeight)
-            weightSoFar += spokenWeights[index] + pauseWeights[index]
-            return word
+        // Positions below count only the time there is sound, pauses left out
+        let soundingSeconds = stretches.reduce(0) { $0 + $1.duration }
+        var soundingSecondsBeforePause = 0.0
+        let pauses = zip(stretches, stretches.dropFirst()).map { before, after in
+            soundingSecondsBeforePause += before.duration
+            return (position: soundingSecondsBeforePause, length: after.startTime - before.endTime)
         }
+
+        // Words whose start is known: the first, and each one after punctuation
+        // that a pause can be found for
+        var knownStarts: [(wordIndex: Int, position: Double)] = [(0, 0)]
+        var nextPauseIndex = 0
+        for wordIndex in texts.indices.dropFirst() {
+            guard let punctuation = texts[wordIndex - 1].last, ",;:.!?—".contains(punctuation),
+                  let lastKnown = knownStarts.last else { continue }
+            let shareOfWhatIsLeft = weights[lastKnown.wordIndex..<wordIndex].reduce(0, +) / weights[lastKnown.wordIndex...].reduce(0, +)
+            let expectedPosition = lastKnown.position + shareOfWhatIsLeft * (soundingSeconds - lastKnown.position)
+
+            // A long pause nearby is more likely the one than a short one closer
+            func likelihood(_ pauseIndex: Int) -> Double {
+                pauses[pauseIndex].length - abs(pauses[pauseIndex].position - expectedPosition)
+            }
+            let likeliestPauseIndex = (nextPauseIndex..<pauses.count)
+                .filter { abs(pauses[$0].position - expectedPosition) <= pauseSearchSeconds }
+                .max { likelihood($0) < likelihood($1) }
+            if let likeliestPauseIndex {
+                knownStarts.append((wordIndex, pauses[likeliestPauseIndex].position))
+                nextPauseIndex = likeliestPauseIndex + 1
+            }
+        }
+        knownStarts.append((texts.count, soundingSeconds))
+
+        var positions: [Double] = []
+        for (knownStart, nextKnownStart) in zip(knownStarts, knownStarts.dropFirst()) {
+            let wordIndices = knownStart.wordIndex..<nextKnownStart.wordIndex
+            let totalWeight = weights[wordIndices].reduce(0, +)
+            var weightSoFar = 0.0
+            for wordIndex in wordIndices {
+                positions.append(knownStart.position + (nextKnownStart.position - knownStart.position) * weightSoFar / totalWeight)
+                weightSoFar += weights[wordIndex]
+            }
+        }
+        return zip(texts, positions).map { text, position in
+            SubtitleWord(text: text, startTime: sentenceStartTime + time(ofPosition: position, in: stretches))
+        }
+    }
+
+    private static func stretchesOfSound(in samples: [Float], samplesPerSecond: Double) -> [Stretch] {
+        let windowSize = max(1, Int(samplesPerSecond * windowSeconds))
+        let loudnesses: [Float] = stride(from: 0, to: samples.count - windowSize + 1, by: windowSize).map { windowStart in
+            let window = samples[windowStart..<windowStart + windowSize]
+            return (window.reduce(0) { $0 + $1 * $1 } / Float(windowSize)).squareRoot()
+        }
+        let quietestSound = (loudnesses.max() ?? 0) * quietFraction
+
+        var stretches: [Stretch] = []
+        for (windowIndex, loudness) in loudnesses.enumerated() where loudness >= quietestSound {
+            let startTime = Double(windowIndex) * windowSeconds
+            // A shorter gap is part of speaking, such as before a "t"
+            if let previous = stretches.last, startTime - previous.endTime < shortestPauseSeconds {
+                stretches[stretches.count - 1].endTime = startTime + windowSeconds
+            } else {
+                stretches.append(Stretch(startTime: startTime, endTime: startTime + windowSeconds))
+            }
+        }
+        return stretches
+    }
+
+    /// The moment in the audio that is `position` seconds into its sound.
+    private static func time(ofPosition position: Double, in stretches: [Stretch]) -> TimeInterval {
+        var soundingSecondsBefore = 0.0
+        for stretch in stretches {
+            if position < soundingSecondsBefore + stretch.duration - 0.000_001 {
+                return stretch.startTime + (position - soundingSecondsBefore)
+            }
+            soundingSecondsBefore += stretch.duration
+        }
+        return stretches.last?.endTime ?? 0
     }
 }
