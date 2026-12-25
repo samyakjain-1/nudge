@@ -348,7 +348,7 @@ struct CompanionCursorView: View {
                 .shadow(color: cursorColor, radius: 8 + (buddyFlightScale - 1.0) * 20, x: 0, y: 0)
                 // Shrinks away as the loading ring takes its place
                 .scaleEffect(isCursorShowingLoadingRing ? 0.3 : buddyFlightScale)
-                .opacity(buddyIsVisibleOnThisScreen && !isCursorShowingLoadingRing && !companionManager.isCursorDrawing && !companionManager.isGuidingPointer && (companionManager.voiceState == .idle || companionManager.voiceState == .responding) ? cursorOpacity : 0)
+                .opacity(buddyIsVisibleOnThisScreen && !isCursorShowingLoadingRing && !companionManager.isTypingAtCursor && !companionManager.isCursorDrawing && !companionManager.isGuidingPointer && (companionManager.voiceState == .idle || companionManager.voiceState == .responding) ? cursorOpacity : 0)
                 .animation(.easeOut(duration: 0.12), value: isCursorShowingLoadingRing)
                 .position(cursorPosition)
                 .animation(
@@ -365,14 +365,14 @@ struct CompanionCursorView: View {
 
             // Waveform — replaces the arrow while listening
             CursorWaveformView(cursorColor: cursorColor, audioPowerLevel: companionManager.currentAudioPowerLevel)
-                .opacity(buddyIsVisibleOnThisScreen && !isCursorShowingLoadingRing && companionManager.voiceState == .listening ? cursorOpacity : 0)
+                .opacity(buddyIsVisibleOnThisScreen && !isCursorShowingLoadingRing && !companionManager.isTypingAtCursor && companionManager.voiceState == .listening ? cursorOpacity : 0)
                 .position(cursorPosition)
                 .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
                 .animation(.easeIn(duration: 0.15), value: companionManager.voiceState)
 
             // Spinner — shown while the AI is processing (transcription + Claude + waiting for TTS)
             CursorSpinnerView(cursorColor: cursorColor)
-                .opacity(buddyIsVisibleOnThisScreen && !isCursorShowingLoadingRing && companionManager.voiceState == .processing ? cursorOpacity : 0)
+                .opacity(buddyIsVisibleOnThisScreen && !isCursorShowingLoadingRing && !companionManager.isTypingAtCursor && companionManager.voiceState == .processing ? cursorOpacity : 0)
                 .position(cursorPosition)
                 .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
                 .animation(.easeIn(duration: 0.15), value: companionManager.voiceState)

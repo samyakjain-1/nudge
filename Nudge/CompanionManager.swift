@@ -243,8 +243,13 @@ final class CompanionManager: ObservableObject {
     /// What went wrong, dropped down from the notch until it is dismissed.
     @Published private(set) var notchError: NotchError?
     private var notchErrorDismissTask: Task<Void, Never>?
-    private var failedRequest: (transcript: String, shouldSpeakReply: Bool, isAfterWalkthroughClick: Bool)?
+    private var failedRequest: (transcript: String, shouldSpeakReply: Bool, isAfterWalkthroughClick: Bool, typedPointerLocation: CGPoint?)?
     private var transcriptionErrorCancellable: AnyCancellable?
+
+    /// True while the box for typing a question is where the arrow was.
+    @Published private(set) var isTypingAtCursor = false
+    private let typeAtCursorController = TypeAtCursorController()
+    private var controlDoubleTapCancellable: AnyCancellable?
 
     /// True from the dictation keys going down until the words are transcribed.
     @Published private(set) var isDictatingToApp = false
@@ -529,6 +534,8 @@ final class CompanionManager: ObservableObject {
         currentResponseTask = nil
         shortcutTransitionCancellable?.cancel()
         dictationTransitionCancellable?.cancel()
+        typeAtCursorController.close()
+        controlDoubleTapCancellable?.cancel()
         transcriptionErrorCancellable?.cancel()
         speechFollowingTask?.cancel()
         notchErrorDismissTask?.cancel()
@@ -682,6 +689,16 @@ final class CompanionManager: ObservableObject {
     }
 
     private func bindShortcutTransitions() {
+        controlDoubleTapCancellable = globalPushToTalkShortcutMonitor
+            .controlDoubleTapPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                self?.toggleTypingAtCursor()
+            }
+        typeAtCursorController.onClose = { [weak self] in
+            self?.isTypingAtCursor = false
+        }
+
         shortcutTransitionCancellable = globalPushToTalkShortcutMonitor
             .shortcutTransitionPublisher
             .receive(on: DispatchQueue.main)
@@ -700,6 +717,11 @@ final class CompanionManager: ObservableObject {
             .escapeKeyPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
+                // Esc while typing closes the box and nothing else
+                if let self, typeAtCursorController.isOpen {
+                    typeAtCursorController.close()
+                    return
+                }
                 self?.stopSpeaking()
                 self?.screenTraceRecorder.clear()
                 self?.clearScreenDrawing()
@@ -722,16 +744,10 @@ final class CompanionManager: ObservableObject {
             cancelOnboardingDemo()
             dismissNotchError()
 
-            // Cancel any pending transient hide so the overlay stays visible
-            transientHideTask?.cancel()
-            transientHideTask = nil
+            // Talking takes over from typing
+            typeAtCursorController.close()
 
-            // If the cursor is hidden, bring it back transiently for this interaction
-            if !isNudgeCursorEnabled && !isOverlayVisible {
-                overlayWindowManager.hasShownOverlayBefore = true
-                overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
-                isOverlayVisible = true
-            }
+            showOverlayForInteraction()
 
             // Dismiss the notch panel so it doesn't cover the screen
             NotificationCenter.default.post(name: .nudgeDismissPanel, object: nil)
@@ -1198,6 +1214,59 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    /// Keeps the arrow on screen for an interaction, bringing it back if it is hidden.
+    private func showOverlayForInteraction() {
+        // Cancel any pending transient hide so the overlay stays visible
+        transientHideTask?.cancel()
+        transientHideTask = nil
+
+        // If the cursor is hidden, bring it back transiently for this interaction
+        if !isNudgeCursorEnabled && !isOverlayVisible {
+            overlayWindowManager.hasShownOverlayBefore = true
+            overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+            isOverlayVisible = true
+        }
+    }
+
+    // MARK: - Typing at the Cursor
+
+    private func toggleTypingAtCursor() {
+        if typeAtCursorController.isOpen {
+            typeAtCursorController.close()
+            return
+        }
+        guard !buddyDictationManager.isDictationInProgress else { return }
+        // Without these there is nothing to answer with, so show the panel,
+        // which says what is missing
+        guard allPermissionsGranted && hasAllAPIKeys && !isVoiceModelStillLoading else {
+            NotificationCenter.default.post(name: .nudgeShowPanel, object: nil)
+            return
+        }
+
+        cancelOnboardingDemo()
+        dismissNotchError()
+        NotificationCenter.default.post(name: .nudgeDismissPanel, object: nil)
+        typeAtCursorController.open(caretColor: NSColor(selectedCursorColor.color)) { [weak self] typedMessage, pointerLocation in
+            self?.sendMessageTypedAtCursor(typedMessage, pointerLocation: pointerLocation)
+        }
+        isTypingAtCursor = true
+    }
+
+    /// Answered like a spoken question, with the voice and the arrow.
+    private func sendMessageTypedAtCursor(_ typedMessage: String, pointerLocation: CGPoint) {
+        showOverlayForInteraction()
+        cancelResponseInProgress()
+        pendingUserMessage = nil
+        clearDetectedElementLocation()
+        // Anything left from an abandoned push-to-talk is out of date by now
+        frontWindowControlsTask = nil
+        sendTranscriptToClaudeWithScreenshot(
+            transcript: typedMessage,
+            shouldSpeakReply: true,
+            typedPointerLocation: pointerLocation
+        )
+    }
+
     // MARK: - Typed Chat
 
     /// Sends a message typed in the Chat tab. It goes through the same pipeline
@@ -1284,7 +1353,8 @@ final class CompanionManager: ObservableObject {
         transcript: String,
         shouldSpeakReply: Bool,
         isAfterWalkthroughClick: Bool = false,
-        screenTrace: ScreenTrace? = nil
+        screenTrace: ScreenTrace? = nil,
+        typedPointerLocation: CGPoint? = nil
     ) {
         // A typed message or a walkthrough click has nothing to do with a line still on screen
         if screenTrace == nil {
@@ -1311,7 +1381,8 @@ final class CompanionManager: ObservableObject {
         chatErrorMessage = nil
         dismissNotchError()
         hasUserStoppedSpeech = false
-        NudgeLog.record("request: \(shouldSpeakReply ? "spoken" : "typed"), \(transcript.count) characters, model \(selectedModel)")
+        let requestKind = typedPointerLocation != nil ? "typed at the cursor" : shouldSpeakReply ? "spoken" : "typed"
+        NudgeLog.record("request: \(requestKind), \(transcript.count) characters, model \(selectedModel)")
 
         let controlsTask = frontWindowControlsTask ?? startReadingFrontWindowControls()
         frontWindowControlsTask = nil
@@ -1364,6 +1435,16 @@ final class CompanionManager: ObservableObject {
                     ) {
                         label += "\n\n" + controlList
                         isControlListIncluded = true
+                    }
+                    if let typedPointerLocation,
+                       let pointerPixel = TypeAtCursorPlacement.screenshotPixel(
+                           of: typedPointerLocation,
+                           displayFrame: capture.displayFrame,
+                           screenshotWidthInPixels: capture.screenshotWidthInPixels,
+                           screenshotHeightInPixels: capture.screenshotHeightInPixels
+                       ) {
+                        label += "\n\nthe user typed this message with their pointer at \(pointerPixel.x),\(pointerPixel.y) on this screen. "
+                            + "if they say \"this\", \"that\" or \"here\", they likely mean what is there."
                     }
                     var imageData = capture.imageData
                     if let tracedScreenshot = screenTrace?.drawn(
@@ -1584,7 +1665,7 @@ final class CompanionManager: ObservableObject {
                 if !Task.isCancelled {
                     chatErrorMessage = "I couldn't get a response. Check your Anthropic key and credits."
                     if shouldSpeakReply {
-                        failedRequest = (transcript, shouldSpeakReply, isAfterWalkthroughClick)
+                        failedRequest = (transcript, shouldSpeakReply, isAfterWalkthroughClick, typedPointerLocation)
                         showNotchError(NotchError(
                             title: "Couldn't get a response",
                             detail: "Check your internet, Anthropic key and credits.",
@@ -1765,7 +1846,8 @@ final class CompanionManager: ObservableObject {
         sendTranscriptToClaudeWithScreenshot(
             transcript: failedRequest.transcript,
             shouldSpeakReply: failedRequest.shouldSpeakReply,
-            isAfterWalkthroughClick: failedRequest.isAfterWalkthroughClick
+            isAfterWalkthroughClick: failedRequest.isAfterWalkthroughClick,
+            typedPointerLocation: failedRequest.typedPointerLocation
         )
     }
 

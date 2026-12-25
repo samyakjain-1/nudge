@@ -18,6 +18,8 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     let dictationTransitionPublisher = PassthroughSubject<DictationShortcut.Transition, Never>()
     /// Fires when Esc is pressed in any app. The key still reaches that app.
     let escapeKeyPublisher = PassthroughSubject<Void, Never>()
+    /// Fires when control is tapped twice, which opens the box for typing a question.
+    let controlDoubleTapPublisher = PassthroughSubject<Void, Never>()
 
     private var globalEventTap: CFMachPort?
     private var globalEventTapRunLoopSource: CFRunLoopSource?
@@ -28,6 +30,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     @Published private(set) var isShortcutCurrentlyPressed = false
     private var dictationPressDate: Date?
     private var previousModifierFlags: CGEventFlags = []
+    private var controlDoubleTapDetector = ControlDoubleTapDetector()
 
     deinit {
         stop()
@@ -93,6 +96,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         isShortcutCurrentlyPressed = false
         dictationPressDate = nil
         previousModifierFlags = []
+        controlDoubleTapDetector = ControlDoubleTapDetector()
 
         if let globalEventTapRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), globalEventTapRunLoopSource, .commonModes)
@@ -123,6 +127,14 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
 
         // Before the other shortcut, so a dictation is dropped before that one starts
         handleDictationShortcut(eventType: eventType, event: event)
+
+        if controlDoubleTapDetector.handle(
+            eventType: eventType,
+            modifierFlags: event.flags,
+            time: ProcessInfo.processInfo.systemUptime
+        ) {
+            controlDoubleTapPublisher.send()
+        }
 
         let eventKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
         let escapeKeyCode: UInt16 = 53
