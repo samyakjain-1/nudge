@@ -28,7 +28,8 @@ final class PhononVoicePlayer {
     private var speechNumber = 0
     private let subtitleOverlayManager = SubtitleOverlayManager()
 
-    private let secondsBetweenSentences = 0.12
+    /// Added to the little quiet left at each end of a sentence's audio.
+    private let secondsBetweenSentences = 0.2
 
     /// The words made so far and when each is said.
     private(set) var spokenWords: [SubtitleWord] = []
@@ -59,10 +60,10 @@ final class PhononVoicePlayer {
     func speakText(_ text: String, voice: NudgeVoiceOption, subtitleStyle: SubtitleStyle?, accentColor: Color) async throws {
         stopPlayback()
         let thisSpeechNumber = speechNumber
-        let sentences = Self.sentences(in: text)
+        let sentences = SpeechPieces.sentences(in: text)
         guard let firstSentence = sentences.first else { return }
 
-        let firstSamples = try await PhononVoiceModel.shared.synthesize(firstSentence, voiceName: voice.phononVoiceName)
+        let firstSamples = try await Self.sound(of: firstSentence, voice: voice)
         try Task.checkCancellation()
         guard thisSpeechNumber == speechNumber else { throw CancellationError() }
         try play(firstSamples, saying: firstSentence)
@@ -80,7 +81,7 @@ final class PhononVoicePlayer {
         generationTask = Task {
             do {
                 for sentence in sentences.dropFirst() {
-                    let samples = try await PhononVoiceModel.shared.synthesize(sentence, voiceName: voice.phononVoiceName)
+                    let samples = try await Self.sound(of: sentence, voice: voice)
                     guard thisSpeechNumber == speechNumber else { return }
                     try play(samples, saying: sentence)
                 }
@@ -99,6 +100,10 @@ final class PhononVoicePlayer {
 
     /// Stops any in-progress playback immediately.
     func stopPlayback() {
+        if let playbackTime {
+            // Times only, never what was being said
+            NudgeLog.record("speech cut short at \(String(format: "%.1f", playbackTime))s of \(String(format: "%.1f", speechEndTime - (speechStartTime ?? speechEndTime)))s made")
+        }
         speechNumber += 1
         generationTask?.cancel()
         generationTask = nil
@@ -121,6 +126,10 @@ final class PhononVoicePlayer {
         let startTime = isFirstSentence
             ? currentTime
             : max(currentTime, speechEndTime + secondsBetweenSentences)
+        let secondsLate = isFirstSentence ? 0 : startTime - (speechEndTime + secondsBetweenSentences)
+        if secondsLate > 0.1 {
+            NudgeLog.record("speech: a sentence was \(String(format: "%.1f", secondsLate))s late being made")
+        }
         if startTime <= currentTime {
             player.play()
         } else {
@@ -139,12 +148,78 @@ final class PhononVoicePlayer {
         )
     }
 
-    private static func sentences(in text: String) -> [String] {
+    private static func sound(of sentence: String, voice: NudgeVoiceOption) async throws -> [Float] {
+        let samples = try await PhononVoiceModel.shared.synthesize(sentence, voiceName: voice.phononVoiceName)
+        return SpeechPieces.trimmingSilence(from: samples, samplesPerSecond: PhononVoiceModel.samplesPerSecond)
+    }
+}
+
+/// Cutting a reply into the pieces the voice makes one at a time.
+nonisolated enum SpeechPieces {
+    /// A period after one of these does not end a sentence.
+    private static let titlesBeforeNames: Set<String> = ["dr", "mr", "mrs", "ms", "prof", "st", "mt", "vs"]
+
+    /// Replies are written in lowercase, which the system's sentence splitter
+    /// reads as one long sentence. It is shown a capitalized copy instead, and
+    /// the pieces are cut from the text as written.
+    static func sentences(in text: String) -> [String] {
+        let written = Array(text)
+        var capitalized = written
+        var isAfterSentenceEnd = false
+        var hasSpaceSinceSentenceEnd = false
+        for (index, character) in written.enumerated() {
+            if character == ".", titlesBeforeNames.contains(String(written[..<index].reversed().prefix(while: \.isLetter).reversed()).lowercased()) {
+                continue
+            } else if ".!?".contains(character) {
+                isAfterSentenceEnd = true
+                hasSpaceSinceSentenceEnd = false
+            } else if character.isWhitespace {
+                hasSpaceSinceSentenceEnd = isAfterSentenceEnd
+            } else {
+                if hasSpaceSinceSentenceEnd, character.isLowercase, let capital = character.uppercased().first {
+                    capitalized[index] = capital
+                }
+                isAfterSentenceEnd = false
+                hasSpaceSinceSentenceEnd = false
+            }
+        }
+
+        let capitalizedText = String(capitalized)
         let tokenizer = NLTokenizer(unit: .sentence)
-        tokenizer.string = text
-        return tokenizer.tokens(for: text.startIndex..<text.endIndex)
-            .map { text[$0].trimmingCharacters(in: .whitespacesAndNewlines) }
+        tokenizer.string = capitalizedText
+        return tokenizer.tokens(for: capitalizedText.startIndex..<capitalizedText.endIndex)
+            .map { range in
+                // Both copies have the same characters in the same places
+                let start = capitalizedText.distance(from: capitalizedText.startIndex, to: range.lowerBound)
+                let end = capitalizedText.distance(from: capitalizedText.startIndex, to: range.upperBound)
+                return String(written[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             .filter { $0.contains { $0.isLetter || $0.isNumber } }
+    }
+
+    /// The voice leaves about half a second of quiet after a sentence, which
+    /// between sentences sounds like it has stopped. Only near silence is cut,
+    /// so that a soft last sound is not.
+    static func trimmingSilence(from samples: [Float], samplesPerSecond: Double) -> [Float] {
+        let windowSize = max(1, Int(samplesPerSecond * 0.01))
+        let loudnesses: [Float] = stride(from: 0, to: samples.count - windowSize + 1, by: windowSize).map { windowStart in
+            let window = samples[windowStart..<windowStart + windowSize]
+            return (window.reduce(0) { $0 + $1 * $1 } / Float(windowSize)).squareRoot()
+        }
+        let quietestSound = (loudnesses.max() ?? 0) * 0.02
+        guard quietestSound > 0,
+              let firstWindow = loudnesses.firstIndex(where: { $0 >= quietestSound }),
+              let lastWindow = loudnesses.lastIndex(where: { $0 >= quietestSound }) else { return samples }
+
+        let start = max(0, firstWindow * windowSize - Int(samplesPerSecond * 0.03))
+        let end = min(samples.count, (lastWindow + 1) * windowSize + Int(samplesPerSecond * 0.15))
+        var trimmed = Array(samples[start..<end])
+        // Fades the last hundredth of a second, so the cut does not click
+        let fadeLength = min(windowSize, trimmed.count)
+        for offset in 0..<fadeLength {
+            trimmed[trimmed.count - 1 - offset] *= Float(offset) / Float(fadeLength)
+        }
+        return trimmed
     }
 }
 

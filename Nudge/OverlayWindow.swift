@@ -226,7 +226,7 @@ struct CompanionCursorView: View {
                 ScreenDrawingView(
                     screenDrawing: screenDrawing,
                     markerColor: cursorColor,
-                    undimmedPanelFrame: openNotchPanelFrameInView
+                    undimmedPanelFrame: openNotchPanelFrameInView ?? welcomeTourCardFrameInView
                 )
                 .id(screenDrawing.id)
                 .transition(.opacity)
@@ -423,6 +423,19 @@ struct CompanionCursorView: View {
                 width: panelFrame.width,
                 height: panelFrame.height
             ).insetBy(dx: 12, dy: 0)
+        }
+    }
+
+    /// The welcome tour's card stays bright too, unless it has stepped aside.
+    private var welcomeTourCardFrameInView: CGRect? {
+        guard !companionManager.isTourCardInTheWay else { return nil }
+        return companionManager.welcomeTourCardFrame.map { cardFrame in
+            CGRect(
+                x: cardFrame.minX - screenFrame.minX,
+                y: screenFrame.maxY - cardFrame.maxY,
+                width: cardFrame.width,
+                height: cardFrame.height
+            )
         }
     }
 

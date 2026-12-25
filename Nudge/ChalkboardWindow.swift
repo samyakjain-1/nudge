@@ -279,6 +279,25 @@ final class ChalkboardWindowManager {
         openBoards.forEach(close)
     }
 
+    /// Takes these boards down by fading them out. They stop counting as up at
+    /// once, so nothing is placed around them or saved with them meanwhile.
+    func fadeOut(_ panelsToFade: [NSPanel], seconds: TimeInterval) {
+        let fadingBoards = openBoards.filter { openBoard in panelsToFade.contains(openBoard.panel) }
+        openBoards.removeAll { openBoard in fadingBoards.contains { $0 === openBoard } }
+
+        for board in fadingBoards {
+            let fadingPanel = board.panel
+            fadingPanel.ignoresMouseEvents = true
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = seconds
+                fadingPanel.animator().alphaValue = 0
+            }, completionHandler: {
+                fadingPanel.orderOut(nil)
+                fadingPanel.contentView = nil
+            })
+        }
+    }
+
     /// Finds the open board each content belongs on, opens new ones for the rest
     /// and closes the ones that are no longer wanted.
     private func boardsToShow(

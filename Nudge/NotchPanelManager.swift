@@ -263,6 +263,7 @@ final class NotchPanelManager: NSObject {
     private var notchErrorCancellable: AnyCancellable?
     private var welcomeTourPanel: NSPanel?
     private var welcomeTourCancellable: AnyCancellable?
+    private var welcomeTourCardInTheWayCancellable: AnyCancellable?
     /// The tab's frame when it is not showing activity.
     private var closedNotchTabWindowFrame = NSRect.zero
     /// False as soon as the panel starts closing, while its window is still visible.
@@ -513,6 +514,14 @@ final class NotchPanelManager: NSObject {
     // MARK: - Welcome Tour
 
     private func observeWelcomeTour() {
+        welcomeTourCardInTheWayCancellable = companionManager.$isTourCardInTheWay
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isInTheWay in
+                self?.welcomeTourPanel?.alphaValue = isInTheWay ? 0 : 1
+                self?.welcomeTourPanel?.ignoresMouseEvents = isInTheWay
+            }
+
         welcomeTourCancellable = companionManager.welcomeTour.$step
             .map { $0 != nil }
             .removeDuplicates()
@@ -543,7 +552,7 @@ final class NotchPanelManager: NSObject {
             companionManager: companionManager,
             cardWidth: cardWidth,
             notchStripHeight: notchPanelLayout.notchStripHeight,
-            onHeightChange: { [weak tourPanel] cardHeight in
+            onHeightChange: { [weak self, weak tourPanel] cardHeight in
                 // After the layout pass that measured it, not during it
                 DispatchQueue.main.async {
                     guard let tourPanel, cardHeight > 0 else { return }
@@ -551,6 +560,7 @@ final class NotchPanelManager: NSObject {
                         NSRect(x: tourPanel.frame.minX, y: screen.frame.maxY - cardHeight, width: cardWidth, height: cardHeight),
                         display: true
                     )
+                    self?.companionManager.welcomeTourCardFrame = tourPanel.frame
                 }
             }
         ))
@@ -562,6 +572,7 @@ final class NotchPanelManager: NSObject {
     }
 
     private func removeWelcomeTourCards() {
+        companionManager.welcomeTourCardFrame = nil
         welcomeTourPanel?.orderOut(nil)
         welcomeTourPanel?.contentView = nil
         welcomeTourPanel = nil

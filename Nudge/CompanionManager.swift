@@ -65,6 +65,7 @@ final class CompanionManager: ObservableObject {
     private var onboardingMusicFadeTimer: Timer?
     private var isOnboardingMusicFadingOut = false
     private let onboardingMusicVolume: Float = 0.3
+    private static let onboardingMusicFadeSeconds: TimeInterval = 3.0
 
     let buddyDictationManager = BuddyDictationManager()
     let globalPushToTalkShortcutMonitor = GlobalPushToTalkShortcutMonitor()
@@ -105,6 +106,9 @@ final class CompanionManager: ObservableObject {
     /// The currently running AI response task, if any. Cancelled when the user
     /// speaks again so a new response can begin immediately.
     private var currentResponseTask: Task<Void, Never>?
+    /// From a request being made until its voice has started. `voiceState` goes
+    /// idle as soon as the reply's text is in, so that the arrow can point.
+    private var isAnsweringRequest = false
     /// The front app's controls, read from the moment the shortcut is released
     /// so it runs alongside transcription and matches the screenshot.
     private var frontWindowControlsTask: Task<[FrontWindowControl], Never>?
@@ -249,6 +253,15 @@ final class CompanionManager: ObservableObject {
     /// The first-run tour's cards, which drop from the notch.
     let welcomeTour = WelcomeTour()
     private var tourNarrationTask: Task<Void, Never>?
+    /// Whether the welcome tour's last find or explain request put up its circle or board.
+    private var didShowForTour = false
+    /// Boards the welcome tour put up, which fade away when it ends.
+    private var welcomeTourBoardPanels: [NSPanel] = []
+    /// Where the welcome tour's card is, in AppKit screen coordinates.
+    @Published var welcomeTourCardFrame: CGRect?
+    /// True while the tour's circle is around something under its card, which
+    /// then gets out of the way.
+    @Published private(set) var isTourCardInTheWay = false
 
     /// True while the box for typing a question is where the arrow was.
     @Published private(set) var isTypingAtCursor = false
@@ -509,7 +522,7 @@ final class CompanionManager: ObservableObject {
         isOnboardingMusicFadingOut = true
 
         let fadeSteps = 30
-        let fadeDuration: Double = 3.0
+        let fadeDuration = Self.onboardingMusicFadeSeconds
         let stepInterval = fadeDuration / Double(fadeSteps)
         let volumeDecrement = player.volume / Float(fadeSteps)
         var stepsRemaining = fadeSteps
@@ -659,12 +672,11 @@ final class CompanionManager: ObservableObject {
     }
 
     private func bindWelcomeTour() {
-        welcomeTour.isNudgeAnswering = { [weak self] in
-            guard let self else { return false }
-            return voiceState != .idle || isSpeakingReply
-        }
+        welcomeTour.isNudgeAnswering = { [weak self] in self?.isAnswerUnderWay ?? false }
         welcomeTour.didAnswerFail = { [weak self] in self?.chatErrorMessage != nil }
         welcomeTour.narrate = { [weak self] line in self?.narrateTourLine(line) }
+        welcomeTour.didAnswerShowSomething = { [weak self] in self?.didShowForTour ?? false }
+        welcomeTour.clearCircle = { [weak self] in self?.clearScreenDrawing() }
         welcomeTour.onEnd = { [weak self] in
             guard let self else { return }
             tourNarrationTask?.cancel()
@@ -673,14 +685,22 @@ final class CompanionManager: ObservableObject {
                 voicePlayer.stopPlayback()
             }
             fadeOutOnboardingMusic()
+            // The tour's board leaves as the music does
+            chalkboardWindowManager.fadeOut(welcomeTourBoardPanels, seconds: Self.onboardingMusicFadeSeconds)
+            welcomeTourBoardPanels = []
+            saveCurrentChat()
         }
+    }
+
+    private var isAnswerUnderWay: Bool {
+        voiceState != .idle || isAnsweringRequest || isSpeakingReply
     }
 
     /// Spoken only once the voice has loaded; the cards say the same in writing.
     private func narrateTourLine(_ line: String) {
         guard case .ready = voiceModelStatus else { return }
         // A skipped step's answer must not carry on over the next card
-        if voiceState != .idle {
+        if isAnswerUnderWay {
             cancelResponseInProgress()
             pendingUserMessage = nil
             voiceState = .idle
@@ -689,6 +709,47 @@ final class CompanionManager: ObservableObject {
         tourNarrationTask = Task {
             try? await voicePlayer.speakText(line, voice: selectedVoice, subtitleStyle: nil, accentColor: selectedCursorColor.color)
         }
+    }
+
+    /// A topic picked on the tour's card, asked as if it had been said.
+    func askTourTopic(_ topicQuestion: String) {
+        guard welcomeTour.step == .explain, allPermissionsGranted, hasAllAPIKeys else { return }
+        // The card's own line may still be playing
+        tourNarrationTask?.cancel()
+        voicePlayer.stopPlayback()
+        cancelOnboardingDemo()
+        clearDetectedElementLocation()
+        frontWindowControlsTask = nil
+        sendTranscriptToClaudeWithScreenshot(transcript: topicQuestion, shouldSpeakReply: true)
+    }
+
+    /// Dims the screen and circles what was asked for on the tour's find step.
+    private func circleForTour(
+        marks: [ScreenDrawingMark],
+        pointedAt pointedPoint: CGPoint?,
+        screenNumber: Int?,
+        screenCaptures: [CompanionScreenCapture]
+    ) {
+        // The card may have been skipped while the answer was on its way
+        guard welcomeTour.step == .find,
+              let circle = WelcomeTourRequest.circle(from: marks, pointedAt: pointedPoint),
+              let screenCapture = Self.screenCapture(numbered: screenNumber, in: screenCaptures) else { return }
+        showScreenDrawing([circle], on: screenCapture)
+        didShowForTour = true
+
+        let circledArea = ChalkboardPlacer.screenRect(
+            forScreenshotBox: CGRect(
+                x: min(circle.start.x, circle.end.x),
+                y: min(circle.start.y, circle.end.y),
+                width: abs(circle.end.x - circle.start.x),
+                height: abs(circle.end.y - circle.start.y)
+            ),
+            displayFrame: screenCapture.displayFrame,
+            screenshotWidthInPixels: screenCapture.screenshotWidthInPixels,
+            screenshotHeightInPixels: screenCapture.screenshotHeightInPixels
+        )
+        // The loop is drawn a little outside its box
+        isTourCardInTheWay = welcomeTourCardFrame?.intersects(circledArea.insetBy(dx: -20, dy: -20)) == true
     }
 
     private func bindTranscriptionErrors() {
@@ -1292,6 +1353,8 @@ final class CompanionManager: ObservableObject {
         // Without these there is nothing to answer with, so show the panel,
         // which says what is missing
         guard allPermissionsGranted && hasAllAPIKeys && !isVoiceModelStillLoading else {
+            // The tour's card already says it is getting ready, and the panel would end the tour
+            guard !welcomeTour.isActive else { return }
             NotificationCenter.default.post(name: .nudgeShowPanel, object: nil)
             return
         }
@@ -1435,7 +1498,7 @@ final class CompanionManager: ObservableObject {
         dismissNotchError()
         hasUserStoppedSpeech = false
         if shouldSpeakReply {
-            welcomeTour.userDidAsk()
+            welcomeTour.userDidAsk(didCircle: screenTrace != nil, didType: typedPointerLocation != nil)
         }
         let requestKind = typedPointerLocation != nil ? "typed at the cursor" : shouldSpeakReply ? "spoken" : "typed"
         NudgeLog.record("request: \(requestKind), \(transcript.count) characters, model \(selectedModel)")
@@ -1443,11 +1506,19 @@ final class CompanionManager: ObservableObject {
         let controlsTask = frontWindowControlsTask ?? startReadingFrontWindowControls()
         frontWindowControlsTask = nil
 
+        isAnsweringRequest = true
+        let tourStepAsked = welcomeTour.step
+        let tourPromptAddition = tourStepAsked.flatMap { WelcomeTourRequest.systemPromptAddition(for: $0) }
+        didShowForTour = false
         currentResponseTask = Task {
             // Stay in processing (spinner) state — no streaming text displayed
             voiceState = .processing
             // However this request ends, its line goes
             defer {
+                // A replaced request leaves this to the one that replaced it
+                if !Task.isCancelled {
+                    isAnsweringRequest = false
+                }
                 if let screenTrace {
                     screenTraceRecorder.clear(screenTrace)
                 }
@@ -1542,9 +1613,15 @@ final class CompanionManager: ObservableObject {
                 if let pictureDescription = pictureWindowManager.descriptionForClaude(in: screenCaptures) {
                     systemPrompt += "\n\n" + pictureDescription
                 }
-                systemPrompt += Self.webSearchPromptAddition(today: Date())
+                if tourPromptAddition == nil {
+                    systemPrompt += Self.webSearchPromptAddition(today: Date())
+                }
                 if let walkthrough {
                     systemPrompt += "\n\n" + walkthrough.descriptionForClaude(isAfterClick: isAfterWalkthroughClick)
+                }
+                // Last, so it wins over everything about how long to answer
+                if let tourPromptAddition {
+                    systemPrompt += tourPromptAddition
                 }
 
                 // Pass conversation history so Claude remembers prior exchanges
@@ -1565,7 +1642,8 @@ final class CompanionManager: ObservableObject {
                         systemPrompt: systemPrompt,
                         conversationHistory: historyForAPI,
                         userPrompt: transcript,
-                        allowsWebSearch: true,
+                        // A search would only slow the tour down
+                        allowsWebSearch: tourPromptAddition == nil,
                         onTextChunk: { [weak self] partialReplyText in
                             // No streaming text display, only an early start on the speech
                             guard shouldSpeakReply, !Task.isCancelled else { return }
@@ -1601,14 +1679,17 @@ final class CompanionManager: ObservableObject {
                 // Switch to idle BEFORE setting the location so the arrow
                 // becomes visible and can fly to the target. Without this, the
                 // spinner hides the arrow and the flight animation is invisible.
-                let hasPointCoordinate = parseResult.coordinate != nil
+                // On the tour's find and explain steps the pointer draws instead, and on
+                // the circle step they have already shown what they mean
+                let isPointingOff = tourStepAsked == .find || tourStepAsked == .explain || tourStepAsked == .circle
+                let hasPointCoordinate = parseResult.coordinate != nil && !isPointingOff
                 if hasPointCoordinate {
                     voiceState = .idle
                 }
 
                 let targetScreenCapture = Self.screenCapture(numbered: parseResult.screenNumber, in: screenCaptures)
 
-                if let pointCoordinate = parseResult.coordinate,
+                if hasPointCoordinate, let pointCoordinate = parseResult.coordinate,
                    let targetScreenCapture {
                     // Claude's coordinates are in the screenshot's pixel space
                     // (top-left origin, e.g. 1280x831). Scale to the display's
@@ -1671,46 +1752,69 @@ final class CompanionManager: ObservableObject {
 
                 // Drawn once the voice has started, so it draws while talking
                 guard !Task.isCancelled else { return }
-                var boardDrawingSeconds: TimeInterval = 0
-                if !drawingReply.chalkboardContents.isEmpty || !drawingReply.chalkboardTitlesToClose.isEmpty {
-                    boardDrawingSeconds = showChalkboards(
-                        drawingReply.chalkboardContents,
-                        closing: drawingReply.chalkboardTitlesToClose,
-                        screenCaptures: screenCaptures,
-                        // Quickly when the voice is about to walk through them
-                        maximumDrawingSeconds: drawingReply.guideCues.isEmpty ? 10 : 3
-                    )
-                }
-                if !drawingReply.modelRequests.isEmpty {
-                    showModels(drawingReply.modelRequests, screenCaptures: screenCaptures)
-                }
-                // After the boards and models, which they keep clear of
-                if let pictureRequest = drawingReply.pictureRequest {
-                    showPictures(pictureRequest, lookups: pictureLookups, screenCaptures: screenCaptures)
-                }
-                if let walkthroughReply = drawingReply.walkthroughReply {
-                    showWalkthrough(
-                        walkthroughReply,
-                        request: transcript,
-                        shouldSpeakReplies: shouldSpeakReply,
-                        isAfterClick: isAfterWalkthroughClick,
+                if tourStepAsked == .find {
+                    // Only the circle is wanted, whatever else the reply holds
+                    circleForTour(
+                        marks: drawingReply.marks,
+                        pointedAt: parseResult.coordinate,
+                        screenNumber: drawingReply.screenNumber ?? parseResult.screenNumber,
                         screenCaptures: screenCaptures
                     )
-                } else if drawingReply.chalkboardContents.isEmpty, !drawingReply.marks.isEmpty,
-                          let drawingScreenCapture = Self.screenCapture(numbered: drawingReply.screenNumber, in: screenCaptures) {
-                    showScreenDrawing(drawingReply.marks, on: drawingScreenCapture)
-                }
-                if let stickyNotes = drawingReply.stickyNotes,
-                   let notesScreenCapture = Self.screenCapture(numbered: stickyNotes.screenNumber, in: screenCaptures) {
-                    showStickyNotes(stickyNotes, on: notesScreenCapture)
-                }
-                if !drawingReply.guideCues.isEmpty && !hasUserStoppedSpeech {
-                    startGuide(
-                        drawingReply.guideCues,
-                        isSpoken: shouldSpeakReply,
-                        // Cards and models take a moment to arrive
-                        delay: max(boardDrawingSeconds, 0.8)
-                    )
+                } else if tourStepAsked == .explain {
+                    // One board and nothing else, unless its card was skipped
+                    if welcomeTour.step == .explain, let chalkboardContent = drawingReply.chalkboardContents.first {
+                        let panelsAlreadyUp = chalkboardWindowManager.panels
+                        _ = showChalkboards(
+                            [chalkboardContent],
+                            closing: [],
+                            screenCaptures: screenCaptures,
+                            maximumDrawingSeconds: 3
+                        )
+                        welcomeTourBoardPanels += chalkboardWindowManager.panels.filter { !panelsAlreadyUp.contains($0) }
+                        didShowForTour = true
+                    }
+                } else {
+                    var boardDrawingSeconds: TimeInterval = 0
+                    if !drawingReply.chalkboardContents.isEmpty || !drawingReply.chalkboardTitlesToClose.isEmpty {
+                        boardDrawingSeconds = showChalkboards(
+                            drawingReply.chalkboardContents,
+                            closing: drawingReply.chalkboardTitlesToClose,
+                            screenCaptures: screenCaptures,
+                            // Quickly when the voice is about to walk through them
+                            maximumDrawingSeconds: drawingReply.guideCues.isEmpty ? 10 : 3
+                        )
+                    }
+                    if !drawingReply.modelRequests.isEmpty {
+                        showModels(drawingReply.modelRequests, screenCaptures: screenCaptures)
+                    }
+                    // After the boards and models, which they keep clear of
+                    if let pictureRequest = drawingReply.pictureRequest {
+                        showPictures(pictureRequest, lookups: pictureLookups, screenCaptures: screenCaptures)
+                    }
+                    if let walkthroughReply = drawingReply.walkthroughReply {
+                        showWalkthrough(
+                            walkthroughReply,
+                            request: transcript,
+                            shouldSpeakReplies: shouldSpeakReply,
+                            isAfterClick: isAfterWalkthroughClick,
+                            screenCaptures: screenCaptures
+                        )
+                    } else if drawingReply.chalkboardContents.isEmpty, !drawingReply.marks.isEmpty,
+                              let drawingScreenCapture = Self.screenCapture(numbered: drawingReply.screenNumber, in: screenCaptures) {
+                        showScreenDrawing(drawingReply.marks, on: drawingScreenCapture)
+                    }
+                    if let stickyNotes = drawingReply.stickyNotes,
+                       let notesScreenCapture = Self.screenCapture(numbered: stickyNotes.screenNumber, in: screenCaptures) {
+                        showStickyNotes(stickyNotes, on: notesScreenCapture)
+                    }
+                    if !drawingReply.guideCues.isEmpty && !hasUserStoppedSpeech {
+                        startGuide(
+                            drawingReply.guideCues,
+                            isSpoken: shouldSpeakReply,
+                            // Cards and models take a moment to arrive
+                            delay: max(boardDrawingSeconds, 0.8)
+                        )
+                    }
                 }
             } catch is CancellationError {
                 // User spoke again — response was interrupted
@@ -1836,6 +1940,7 @@ final class CompanionManager: ObservableObject {
     /// Stops the reply being fetched or spoken, and takes its drawing off the screen.
     private func cancelResponseInProgress() {
         currentResponseTask?.cancel()
+        isAnsweringRequest = false
         walkthroughAdvanceTask?.cancel()
         walkthroughAdvanceTask = nil
         earlySpeechTask?.cancel()
@@ -2086,7 +2191,9 @@ final class CompanionManager: ObservableObject {
             closing: titlesToClose,
             on: screen,
             penColor: selectedCursorColor.color,
-            keptAreas: keptAreas + model3DWindowManager.panels.map(\.frame) + pictureWindowManager.cardFrames,
+            // The welcome tour's card is on top of everything, so not under that either
+            keptAreas: keptAreas + model3DWindowManager.panels.map(\.frame) + pictureWindowManager.cardFrames
+                + [welcomeTourCardFrame].compactMap { $0 },
             maximumDrawingSeconds: maximumDrawingSeconds
         )
         saveCurrentChat()
@@ -2305,6 +2412,7 @@ final class CompanionManager: ObservableObject {
 
     func clearScreenDrawing() {
         screenDrawing = nil
+        isTourCardInTheWay = false
         cursorDrawingTask?.cancel()
         isCursorDrawing = false
         if let screenDrawingDismissalMonitor {
@@ -2431,8 +2539,18 @@ final class CompanionManager: ObservableObject {
     /// Points at something real on the screen, then offers the tour.
     func startOnboardingDemo() {
         cancelOnboardingDemo()
-        narrateTourLine("and i can see your screen.")
+        let helloTask = tourNarrationTask
         onboardingDemoTask = Task {
+            // The hello is finished first, not cut off by the next line
+            await helloTask?.value
+            while voicePlayer.isPlaying {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+            }
+            guard !Task.isCancelled else { return }
+            narrateTourLine("and i can see your screen.")
+            let screenLineTask = tourNarrationTask
+
             let pointingTask = Task { await performOnboardingDemoInteraction() }
             // The offer matters more than the pointing, so a slow answer is given up on
             let timeoutTask = Task {
@@ -2449,6 +2567,13 @@ final class CompanionManager: ObservableObject {
             // The location is cleared when the buddy returns to the cursor
             while detectedElementScreenLocation != nil {
                 try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled else { return }
+            }
+
+            // The offer's own line must not start over this one
+            await screenLineTask?.value
+            while voicePlayer.isPlaying {
+                try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { return }
             }
 
@@ -2478,6 +2603,10 @@ final class CompanionManager: ObservableObject {
     the screenshot images are labeled with their pixel dimensions. use those dimensions as the coordinate space. origin (0,0) is top-left. x increases rightward, y increases downward.
     """
 
+    /// The first pointing's prompt was written for this model, and its remarks
+    /// were better with it, whatever model is picked for everything else.
+    private lazy var onboardingClaudeAPI = ClaudeAPI(model: "claude-sonnet-4-6")
+
     /// Captures a screenshot and asks Claude to find something interesting to
     /// point at, then triggers the buddy's flight animation. Used during
     /// onboarding to demo the pointing feature.
@@ -2498,7 +2627,7 @@ final class CompanionManager: ObservableObject {
             let dimensionInfo = " (image dimensions: \(cursorScreenCapture.screenshotWidthInPixels)x\(cursorScreenCapture.screenshotHeightInPixels) pixels)"
             let labeledImages = [(data: cursorScreenCapture.imageData, label: cursorScreenCapture.label + dimensionInfo)]
 
-            let (fullResponseText, _) = try await claudeAPI.analyzeImageStreaming(
+            let (fullResponseText, _) = try await onboardingClaudeAPI.analyzeImageStreaming(
                 images: labeledImages,
                 systemPrompt: Self.onboardingDemoSystemPrompt,
                 userPrompt: "look around my screen and find something interesting to point at",

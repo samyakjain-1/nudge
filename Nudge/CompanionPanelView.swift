@@ -658,22 +658,34 @@ struct CompanionPanelView: View {
     @ViewBuilder
     private var startButton: some View {
         if !companionManager.hasCompletedOnboarding && companionManager.allPermissionsGranted {
+            // The tour that follows talks and listens, so both models come first.
+            // A voice that failed doesn't hold it back: the cards say the same.
+            let canStart = !companionManager.isSpeechModelUnavailable && !companionManager.isVoiceModelStillLoading
+
             Button(action: {
                 companionManager.triggerOnboarding()
             }) {
-                Text("Start")
+                Text(isAModelStillLoading ? "Getting ready…" : "Start")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(DS.Colors.textOnAccent)
+                    .foregroundColor(canStart ? DS.Colors.textOnAccent : DS.Colors.textTertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(
                         RoundedRectangle(cornerRadius: DS.CornerRadius.large, style: .continuous)
-                            .fill(DS.Colors.accent)
+                            .fill(canStart ? DS.Colors.accent : DS.Colors.panelCard)
                     )
             }
             .buttonStyle(.plain)
-            .pointerCursor()
+            .disabled(!canStart)
+            .pointerCursor(isEnabled: canStart)
         }
+    }
+
+    /// True while either model is on its way. One that failed is not: the row
+    /// above says so and offers a retry.
+    private var isAModelStillLoading: Bool {
+        if case .failed = companionManager.speechModelStatus { return false }
+        return companionManager.isSpeechModelUnavailable || companionManager.isVoiceModelStillLoading
     }
 
     // MARK: - Speech Model
