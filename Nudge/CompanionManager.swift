@@ -874,6 +874,9 @@ final class CompanionManager: ObservableObject {
     - keep works as it does for the board. three models fit at most. for two, write two blocks.
     - models that are up are in the screenshots, and the middles of their parts are listed at the very end. to show them a part, point at it there.
 
+    tidying up:
+    take down what they have moved on from with its close or clear line, and don't say a word about it: no "i'm closing that to make room", no "taking the old one down first", no "clearing that away". they can see it go, so just answer what they asked. this holds even if you did say it earlier in this conversation. you never need to mention or plan for room, because the app moves things and drops the oldest by itself. only when they ask you to get rid of something do you answer that, in a word or two.
+
     walkthroughs:
     you can guide them through something in the apps on their screen one step at a time. each step's spot is circled, and when they click it you are sent a new screenshot by yourself, so you can give the next step. start one when they ask to be walked through, guided through or taken step by step through something that takes more than one click. for any other question, answer as usual. if what they want can't be seen on the screen yet, the first step is getting there.
 
@@ -1605,7 +1608,7 @@ final class CompanionManager: ObservableObject {
             closing: titlesToClose,
             on: screen,
             penColor: selectedCursorColor.color,
-            keptAreas: keptAreas + (model3DWindowManager.panels + pictureWindowManager.panels).map(\.frame)
+            keptAreas: keptAreas + model3DWindowManager.panels.map(\.frame) + pictureWindowManager.cardFrames
         )
         saveCurrentChat()
     }
@@ -1624,7 +1627,7 @@ final class CompanionManager: ObservableObject {
                 screenshotHeightInPixels: capture.screenshotHeightInPixels
             )
         }
-        let otherWindowFrames = (chalkboardWindowManager.panels + pictureWindowManager.panels).map(\.frame)
+        let otherWindowFrames = chalkboardWindowManager.panels.map(\.frame) + pictureWindowManager.cardFrames
         // A model of this chat that is not up yet is put back first, so that a
         // change to it starts from what it was
         let requestedTitles = requests.filter(\.asksForModel).compactMap { $0.title?.lowercased() }
@@ -1696,7 +1699,7 @@ final class CompanionManager: ObservableObject {
         stickyNoteWindowManager.show(
             notes,
             on: screen,
-            avoiding: (model3DWindowManager.panels + pictureWindowManager.panels).map(\.frame)
+            avoiding: model3DWindowManager.panels.map(\.frame) + pictureWindowManager.cardFrames
         )
     }
 

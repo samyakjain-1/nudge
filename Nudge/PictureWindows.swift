@@ -30,9 +30,15 @@ final class PictureWindowManager {
     /// The cards on screen, oldest first.
     private var openCards: [OpenCard] = []
     var panels: [FloatingPanel] { openCards.map(\.panel) }
+    /// Where the cards themselves are, without the clear space around them.
+    var cardFrames: [CGRect] { openCards.map { cardFrame(of: $0.panel) } }
 
     private let maximumCardCount = 4
     private let cardSize = CGSize(width: 300, height: 252)
+    /// Clear space around the card, so its shadow and its entrance are not cut off.
+    private let windowMargin: CGFloat = 36
+    /// Cards put up together arrive one after another.
+    private let secondsBetweenArrivals = 0.14
     /// Where a card stays out of the way when Claude names nothing to keep clear:
     /// to the right of this much of the screen.
     private let shareOfScreenLeftFree: CGFloat = 0.65
@@ -91,11 +97,11 @@ final class PictureWindowManager {
             boards: newLookups.map { _ in [cardSize] },
             screenArea: screen.visibleFrame,
             otherScreenAreas: NSScreen.screens.filter { $0 != screen }.map(\.visibleFrame),
-            keptAreas: areasToLeaveFree + otherFrames + panels.map(\.frame)
+            keptAreas: areasToLeaveFree + otherFrames + cardFrames
         )
 
-        for (lookup, placement) in zip(newLookups, placements) {
-            open(lookup, frame: placement.frame)
+        for (index, (lookup, placement)) in zip(newLookups, placements).enumerated() {
+            open(lookup, frame: placement.frame, appearDelay: Double(index) * secondsBetweenArrivals)
         }
     }
 
@@ -105,7 +111,7 @@ final class PictureWindowManager {
 
     /// The frames of the cards that any of these points is on.
     func frames(containingAnyOf points: [CGPoint]) -> [CGRect] {
-        panels.map(\.frame).filter { frame in points.contains { frame.contains($0) } }
+        cardFrames.filter { frame in points.contains { frame.contains($0) } }
     }
 
     /// Which pictures are up and where, for the system prompt. Nil when none are.
@@ -125,7 +131,7 @@ final class PictureWindowManager {
                 description = "\(card.searchWords): the picture could not be fetched"
             }
 
-            let frame = openCard.panel.frame
+            let frame = cardFrame(of: openCard.panel)
             let center = CGPoint(x: frame.midX, y: frame.midY)
             if let captureIndex = screenCaptures.firstIndex(where: { $0.displayFrame.contains(center) }) {
                 let capture = screenCaptures[captureIndex]
@@ -143,19 +149,21 @@ final class PictureWindowManager {
         return "picture cards that are up, with where they are in screenshot pixels:\n\n" + descriptions.joined(separator: "\n")
     }
 
-    private func open(_ lookup: Lookup, frame: CGRect) {
+    private func open(_ lookup: Lookup, frame: CGRect, appearDelay: Double) {
         let card = PictureCard(searchWords: lookup.searchWords)
         let panel = FloatingPanel.make()
-        panel.hasShadow = true
+        // The view draws the shadow, so it moves with the card
+        panel.hasShadow = false
         panel.onEscape = { [weak self, weak panel] in
             if let panel { self?.close(panel) }
         }
 
-        let cardView = PictureCardView(card: card, onClose: { [weak self, weak panel] in
+        let cardView = PictureCardView(card: card, appearDelay: appearDelay, onClose: { [weak self, weak panel] in
             if let panel { self?.close(panel) }
         })
+        .padding(windowMargin)
         panel.setHostedContent(FloatingPanelHostingView(rootView: AnyView(cardView)))
-        panel.setFrame(frame, display: true)
+        panel.setFrame(frame.insetBy(dx: -windowMargin, dy: -windowMargin), display: true)
         panel.orderFrontRegardless()
 
         let loadingTask = Task {
@@ -176,6 +184,10 @@ final class PictureWindowManager {
             }
         }
         openCards.append(OpenCard(panel: panel, card: card, loadingTask: loadingTask))
+    }
+
+    private func cardFrame(of panel: FloatingPanel) -> CGRect {
+        panel.frame.insetBy(dx: windowMargin, dy: windowMargin)
     }
 
     private func close(_ panel: FloatingPanel) {
@@ -211,7 +223,12 @@ final class PictureCard: ObservableObject {
 
 private struct PictureCardView: View {
     @ObservedObject var card: PictureCard
+    let appearDelay: Double
     let onClose: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var isMotionReduced
+    @State private var hasAppeared = false
+    @State private var shownDate = Date()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -227,6 +244,22 @@ private struct PictureCardView: View {
             RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
                 .strokeBorder(DS.Colors.borderSubtle, lineWidth: 1)
         )
+        .shadow(color: .black.opacity(0.4), radius: 12, x: 0, y: 6)
+        // Springs up into place, leaning a little until it lands
+        .scaleEffect(hasAppeared || isMotionReduced ? 1 : 0.6)
+        .rotationEffect(.degrees(hasAppeared || isMotionReduced ? 0 : -6))
+        .offset(y: hasAppeared || isMotionReduced ? 0 : 28)
+        .opacity(hasAppeared ? 1 : 0)
+        .animation(.spring(response: 0.45, dampingFraction: 0.64).delay(appearDelay), value: hasAppeared)
+        .onAppear {
+            shownDate = Date()
+            hasAppeared = true
+        }
+    }
+
+    /// The photo follows the card in. One that arrives later starts at once.
+    private var pictureDelay: Double {
+        max(0, appearDelay + 0.18 - Date().timeIntervalSince(shownDate))
     }
 
     private var header: some View {
@@ -260,16 +293,12 @@ private struct PictureCardView: View {
     private var picture: some View {
         switch card.state {
         case .searching:
-            ProgressView()
-                .controlSize(.small)
-                .colorScheme(.dark)
+            SearchingSymbol()
         case .found(let image, let title, let pageURL):
             Button {
                 NSWorkspace.shared.open(pageURL)
             } label: {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
+                RevealedPicture(image: image, delay: pictureDelay)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
@@ -310,5 +339,42 @@ private struct PictureCardView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 22)
+    }
+}
+
+/// A photo that comes into focus as it settles.
+private struct RevealedPicture: View {
+    let image: NSImage
+    let delay: Double
+
+    @Environment(\.accessibilityReduceMotion) private var isMotionReduced
+    @State private var isRevealed = false
+
+    var body: some View {
+        Image(nsImage: image)
+            .resizable()
+            .scaledToFit()
+            .scaleEffect(isRevealed || isMotionReduced ? 1 : 1.14)
+            .blur(radius: isRevealed || isMotionReduced ? 0 : 10)
+            .opacity(isRevealed ? 1 : 0)
+            .clipped()
+            .animation(.easeOut(duration: 0.55).delay(delay), value: isRevealed)
+            .onAppear { isRevealed = true }
+    }
+}
+
+/// Breathes while the photo is on its way. Unlike a system spinner it moves
+/// with the card as the card arrives.
+private struct SearchingSymbol: View {
+    @State private var isBright = false
+
+    var body: some View {
+        Image(systemName: "photo")
+            .font(.system(size: 26))
+            .foregroundColor(DS.Colors.textSecondary)
+            .opacity(isBright ? 0.9 : 0.25)
+            .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: isBright)
+            .onAppear { isBright = true }
+            .accessibilityLabel("Looking for the picture")
     }
 }
