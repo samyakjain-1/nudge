@@ -237,6 +237,8 @@ final class CompanionManager: ObservableObject {
     /// True while the voice is reading a reply out.
     @Published private(set) var isSpeakingReply = false
     private var speechFollowingTask: Task<Void, Never>?
+    /// True once the user has cut the voice off during the current request.
+    private var hasUserStoppedSpeech = false
 
     /// What went wrong, dropped down from the notch until it is dismissed.
     @Published private(set) var notchError: NotchError?
@@ -698,6 +700,7 @@ final class CompanionManager: ObservableObject {
             .escapeKeyPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
+                self?.stopSpeaking()
                 self?.screenTraceRecorder.clear()
                 self?.clearScreenDrawing()
                 self?.guidePlayer.stop()
@@ -1307,6 +1310,7 @@ final class CompanionManager: ObservableObject {
         pendingUserMessage = transcript
         chatErrorMessage = nil
         dismissNotchError()
+        hasUserStoppedSpeech = false
         NudgeLog.record("request: \(shouldSpeakReply ? "spoken" : "typed"), \(transcript.count) characters, model \(selectedModel)")
 
         let controlsTask = frontWindowControlsTask ?? startReadingFrontWindowControls()
@@ -1563,7 +1567,7 @@ final class CompanionManager: ObservableObject {
                    let notesScreenCapture = Self.screenCapture(numbered: stickyNotes.screenNumber, in: screenCaptures) {
                     showStickyNotes(stickyNotes, on: notesScreenCapture)
                 }
-                if !drawingReply.guideCues.isEmpty {
+                if !drawingReply.guideCues.isEmpty && !hasUserStoppedSpeech {
                     startGuide(
                         drawingReply.guideCues,
                         isSpoken: shouldSpeakReply,
@@ -1718,6 +1722,22 @@ final class CompanionManager: ObservableObject {
             }
             isSpeakingReply = false
         }
+    }
+
+    /// Cuts the voice off and leaves what the reply put on screen. The reply is
+    /// still in the chat.
+    func stopSpeaking() {
+        guard voicePlayer.isPlaying else { return }
+        hasUserStoppedSpeech = true
+        voicePlayer.stopPlayback()
+        speechFollowingTask?.cancel()
+        isSpeakingReply = false
+        // Marks are timed to the voice, and would carry on without it
+        guidePlayer.stop()
+        if voiceState == .responding {
+            voiceState = .idle
+        }
+        NudgeLog.record("speech stopped by the user")
     }
 
     // MARK: - Notch Errors

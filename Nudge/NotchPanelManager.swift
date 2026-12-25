@@ -99,6 +99,12 @@ private struct NotchTabView: View {
                 walkthroughButtons
                     .opacity(notchTabState.isExpanded ? 1 : 0)
                     .frame(width: notchTabState.wingWidth)
+            } else if notchTabState.activity == .speaking {
+                NotchStopVoiceButton {
+                    companionManager.stopSpeaking()
+                }
+                .opacity(notchTabState.isExpanded ? 1 : 0)
+                .padding(.trailing, 4)
             }
         }
     }
@@ -154,7 +160,8 @@ private struct NotchTabView: View {
                 Text(notchTabState.activity == .walkthrough ? "" : notchTabState.activity?.rawValue ?? "")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(notchTabState.activity?.color ?? DS.Colors.textPrimary)
-                    .frame(width: wingWidth)
+                    // Leaves room for the stop button while speaking
+                    .frame(width: notchTabState.activity == .speaking ? wingWidth - 26 : wingWidth)
                     .opacity(isExpanded ? 1 : 0)
             }
             .frame(width: wingWidth, alignment: .leading)
@@ -503,6 +510,10 @@ final class NotchPanelManager: NSObject {
     private func showNotchActivity(_ notchActivity: NotchActivity?) {
         currentNotchActivity = notchActivity
         shrinkNotchTabWorkItem?.cancel()
+        // A wait begun before the voice started must not cover its stop button
+        if notchActivity == .speaking {
+            cancelHoverLoading()
+        }
         NudgeLog.record("notch: \(notchActivity?.rawValue ?? "idle")")
 
         if let notchActivity {
@@ -571,9 +582,9 @@ final class NotchPanelManager: NSObject {
         // Closing the panel uncovers the tab under the pointer, which must not
         // start opening it again
         if isPanelOpen || Date().timeIntervalSince(panelClosedDate) < 0.5 { return }
-        // The pointer is on its way to Next or Stop. Clicking the rest of the
-        // notch still opens the panel
-        if currentNotchActivity == .walkthrough { return }
+        // The pointer is on its way to Next or a stop button. Clicking the rest
+        // of the notch still opens the panel
+        if currentNotchActivity == .walkthrough || currentNotchActivity == .speaking { return }
         startHoverLoading()
     }
 

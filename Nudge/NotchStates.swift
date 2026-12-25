@@ -59,6 +59,29 @@ struct NotchActivityIndicator: View {
     }
 }
 
+/// Cuts the voice off, beside the word "Speaking".
+struct NotchStopVoiceButton: View {
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 7, weight: .bold))
+                .foregroundColor(NotchActivity.speaking.color)
+                .frame(width: 18, height: 18)
+                .background(Capsule().fill(isHovering ? DS.Colors.panelSelectedTab : DS.Colors.panelCard))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+        .onHover { isHovering = $0 }
+        .help("Stop talking (Esc)")
+        .accessibilityLabel("Stop talking")
+    }
+}
+
 /// Three dots lighting up one after another.
 private struct NotchThinkingDots: View {
     let color: Color
