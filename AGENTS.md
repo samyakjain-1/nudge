@@ -1,0 +1,187 @@
+# Nudge - Agent Instructions
+
+<!-- This is the single source of truth for all AI coding agents. CLAUDE.md is a symlink to this file. -->
+<!-- AGENTS.md spec: https://github.com/agentsmd/agents.md — supported by Claude Code, Cursor, Copilot, Gemini CLI, and others. -->
+
+## Overview
+
+macOS companion app that lives at the laptop's notch (no dock icon, no main window). Hovering or clicking the notch or the small tab beside it opens a custom floating panel with companion voice controls. Uses push-to-talk (ctrl+option) to capture voice input, transcribes it on the Mac with Cohere Transcribe 2 Nano, and sends the transcript + a screenshot of the user's screen to Claude. Claude responds with text (streamed via SSE) and voice (ElevenLabs TTS). A blue cursor overlay can fly to and point at UI elements Claude references on any connected monitor.
+
+There is no server of our own. The user's Anthropic and ElevenLabs API keys are stored in the macOS Keychain and the app calls those two APIs directly — nothing sensitive ships in the app.
+
+## Architecture
+
+- **App Type**: Notch-only (`LSUIElement=true`), no dock icon or main window
+- **Framework**: SwiftUI (macOS native) with AppKit bridging for notch panel and cursor overlay
+- **Pattern**: MVVM with `@StateObject` / `@Published` state management
+- **AI Chat**: Claude (Sonnet 4.6 default, Opus 4.6 optional), called directly with SSE streaming
+- **Speech-to-Text**: Cohere Transcribe 2 Nano running locally via [FluidAudio](https://github.com/FluidInference/FluidAudio) (Core ML, pinned to 0.18.7). English, transcribed on key release (not streaming). OpenAI and Apple Speech remain selectable through `VoiceTranscriptionProvider` in Info.plist
+- **Text-to-Speech**: ElevenLabs (`eleven_flash_v2_5` model), voice (Bella or Adam, `NudgeVoiceOption`) picked in the panel's Settings tab
+- **Screen Capture**: ScreenCaptureKit (macOS 14.2+), multi-monitor support
+- **Voice Input**: Push-to-talk via `AVAudioEngine` + pluggable transcription-provider layer. System-wide keyboard shortcut via listen-only CGEvent tap.
+- **Element Pointing**: Claude embeds `[POINT:x,y:label:screenN]` tags in responses. The overlay parses these, maps coordinates to the correct monitor, and animates the blue cursor along a bezier arc to the target.
+- **Screen Drawing**: Claude can end a reply with a `[DRAW]…[/DRAW]` block (circle, underline, arrow, write). The cursor overlay draws it as hand-drawn marker strokes over a dimmed screen
+- **Concurrency**: `@MainActor` isolation, async/await throughout
+
+### External APIs and Keys
+
+| Request | Endpoint | Key |
+|---------|----------|-----|
+| Claude vision + streaming chat | `api.anthropic.com/v1/messages` | Anthropic, `x-api-key` header |
+| Text-to-speech | `api.elevenlabs.io/v1/text-to-speech/{voiceId}` | ElevenLabs, `xi-api-key` header |
+
+Keys are typed into the notch panel, stored by `KeychainAPIKeyStore`, and read on every request. Never put a key in Info.plist, UserDefaults, a log or the repo.
+
+The speech model (about 600 MB) is downloaded from Hugging Face on first launch into `~/Library/Application Support/Nudge/Models`, then loads from disk. The first load after installing takes about half a minute while macOS optimizes it; push-to-talk opens the panel instead of recording until the model and both keys are ready.
+
+### Key Architecture Decisions
+
+**Notch Panel Pattern**: A small borderless `NSPanel` at status bar level extends from the right side of the notch (top center on displays without one), and resting the pointer on it for 0.5s (the arrow cursor turns into a filling ring; before setup is finished there is no arrow, so the ring has its own small window) or clicking it opens a second borderless `NSPanel` holding the controls. That panel hangs from the top edge of the screen above the menu bar, is pure black, and animates out of the notch tab (`NotchExpansionShape`), so it reads as the notch expanding. It has three tabs: Home (compact status, or the setup steps), Chat and Settings (tiles for model, arrow color, voice and replaying the intro, plus API keys and quit). It always opens on Home. Cards are solid grey on black (`DS.Colors.panelCard`). The header mirrors the cursor: arrow, sound bars or spinner. Messages typed in Chat go through the same screenshot and Claude pipeline as speech, but the reply is shown rather than spoken. While the push-to-talk keys are held the closed tab widens on both sides to show sound bars and "Listening", then a spinner and "Thinking" until the reply is ready (`NotchTabState`). There is no `NSStatusItem`, which avoids the standard macOS menu/popover chrome. The panel is non-activating so it doesn't steal focus. The dropdown closes 0.3s after the pointer leaves it (not while permissions or API keys are still missing, or while a text field is being edited), and a global event monitor also dismisses it on outside clicks.
+
+**Cursor Overlay**: A full-screen transparent `NSPanel` hosts the arrow cursor companion, blue by default and recolorable from the Color tile in the panel's Settings tab. It's non-activating, joins all Spaces, and never steals focus. The cursor position, response text, waveform, and pointing animations all render in this overlay via SwiftUI through `NSHostingView`.
+
+**Global Push-To-Talk Shortcut**: Background push-to-talk uses a listen-only `CGEvent` tap instead of an AppKit global monitor so modifier-based shortcuts like `ctrl + option` are detected more reliably while the app is running in the background.
+
+**Front App Controls**: Each request also tells Claude the names, centers and sizes (in screenshot pixels) of the buttons, links, fields and menu bar titles in the front app's focused window, read through Accessibility, so it can point without estimating. The list is added to that screen's image label and is not kept in history. `FrontWindowControlReader` starts when the push-to-talk keys are released (so positions match the screenshot), runs off the main thread, stops after 1.5s or 150 controls, and leaves out typed text. Only the count and time are logged. Chromium browsers get `AXEnhancedUserInterface` turned on so they describe their pages.
+
+**Subtitles**: With the Subtitles tile on (off by default), speech uses ElevenLabs' `with-timestamps` endpoint, and `SubtitleOverlayManager` shows one sentence (12 words at most) at a time along the bottom of the mouse's screen (the Notch style hangs from the top) in a click-through panel. The Subtitle style tile picks one of six looks (`SubtitleStyle`), highlighting the word at the player's `currentTime`. The macOS fallback voice has no subtitles.
+
+**Screen Drawing**: The block comes after the spoken text and the point tag, so speech starts as soon as `[DRAW` appears in the stream and the marks appear once the voice does. A block without `[/DRAW]` (cut off) is dropped. `max_tokens` is 4096 to leave room for it. The arrow pointer visibly does the drawing: `PenTimeline` is the one clock behind both the ink and the pointer's position (on screen and on the chalkboard), and `isCursorDrawing` hides the mouse-following pointer meanwhile. The drawing lives in the click-through overlay in the chosen arrow color; it is cleared by a click or scroll in another app, Esc (seen by the push-to-talk event tap) or the next request. The block is kept on its `ConversationExchange` and sent back as history, because the overlay is left out of screenshots. Boards with a mark on them stay bright, and clicking a board clears the marks. The open notch panel is left undimmed.
+
+**Chalkboard**: A reply can instead end with one or more `[BOARD]…[/BOARD]` blocks, one window each (six at most), that hold only content (title, text, `flow:`, `bars:`, `line:`); `ChalkboardLayout` does all positioning. A line chart whose labels are all increasing numbers places points by value, so a function keeps its true shape, and skips labels that would overlap; named labels stay evenly spaced. Graphs of functions are `plot: tan(x) from 0 to 2pi` lines: `FunctionPlot` evaluates them with its own small parser (never `NSExpression` or any other code execution), breaks the curve at asymptotes, and consecutive plots share a grid. The board is narrower for one plot and wider for several. Each opens in its own floating, non-activating panel (not the click-through overlay, so it can be dragged and closed), and stays until its close button, Esc while it has been clicked, or a `close: title` (or `close: all`) line from Claude. Claude decides whether to use a board, how many, and which to keep, update or close; the user is not asked. For that, each request's system prompt ends with the boards that are up and what is on them (`descriptionForClaude`), with the exact screenshot pixels of its writing, graph axes, zero crossings and peaks. Boards and sticky notes are the only windows of Nudge's own that screenshots include, so Claude can point at and draw on them; front app controls underneath a board are left off the control list. A block with the title of a board that is up is a new version of it; any other opens beside the rest. Boards that are up are shifted to make room for new ones, except any the user has dragged, and the pointer draws the boards one after another. A new request leaves them up. `keep: x1,y1 x2,y2` lines (screenshot pixels) name what the board must not cover: `ChalkboardPlacer` picks the free space, and the board width, where it comes out largest (never under 60%), then tries other displays, then a small board in the corner that covers least. A replacement stays put unless it would cover a kept area; once the user has dragged the board it only moves when the block has a `move` line. Like screen drawing, it appears once speech has started and is sent back in the history.
+
+**Saved Chats**: Every conversation is kept as one JSON file in `~/Library/Application Support/Nudge/Chats` (`SavedChatStore`), written after each exchange and whenever its boards change; screenshots are never saved. `CompanionManager.currentChat` is the chat in progress and only its last 10 exchanges go to Claude. The Chat tab starts a new chat, lists past ones and deletes them. Leaving a chat stops its reply and takes its boards down; opening one puts its boards back up. Launching continues the latest chat, but its boards wait until it is opened from the list. Sticky notes don't belong to a chat.
+
+**Sticky Notes**: A `[NOTES]…[/NOTES]` block puts up paper notes, one small floating panel each (shared helpers in `FloatingWindowSupport`). Claude decides when to use them, for things the user will need again after the reply (shortcuts, steps, values, deadlines); the user is not asked. Claude gives the box a note is about; `StickyNotePlacement` puts the note beside it without covering it or other notes, or in a corner when there is no box. Notes stay until closed (close button, or Esc after clicking one), add to those already up unless the block says `clear`, and are capped at eight.
+
+**Walkthroughs**: When the user asks to be guided through something, Claude ends each reply with a `[STEP]` block: one step, with the box to click (`click`), or `done`. The app circles the box, and a click inside it (global mouse monitor, 8 points of tolerance) waits until the front window's controls read the same twice (4s at most), then sends a new screenshot by itself as "I clicked it."; `Walkthrough.descriptionForClaude` tells Claude which step that was. The same title again means the step is not done. Steps without a `click` line (typing, anything hard to undo) wait for Next. Clicks stop moving on after 15 requests in a row or 3 clicks that did not finish a step, until the user presses Next or speaks. During a walkthrough the closed notch shows the step number, Next and Stop, and hovering doesn't open the panel (clicking does); Home shows the step's title. Esc, Stop, saying "stop" or leaving the chat ends it. A click elsewhere or a scroll clears the circle but not the step. The log gets step numbers only.
+
+**Dock Previews**: Resting the pointer on a running app's Dock icon for 0.7s (the same loading ring as the notch) shows pictures of its windows next to the icon; clicking one brings it forward, and they close when the pointer leaves. `DockPreviewController` follows a global mouse monitor and only asks the Dock about the pointer near a screen edge. `DockPreviewSystem` holds the macOS calls: the hovered icon through Accessibility, window pictures through ScreenCaptureKit (never saved or sent anywhere), raising through Accessibility. It needs the Accessibility and Screen Recording permissions the app already asks for.
+
+**Logging**: `NudgeLog.record` appends to `~/Library/Logs/Nudge/nudge.log` (and the Xcode console): key events, thrown Objective-C exceptions, crash signals with their stack, and main thread freezes of 3s or more. Never log keys, what was said or replied, or screen content.
+
+**Window Sizing**: An `NSHostingView` is never a window's content view; use `NSWindow.setHostedContent` (the notch tab does the same by hand, with a fixed-width view the window clips). As the content view it updates itself during the window's layout pass to size the window, which crashed the notch tab with AppKit's "Update Constraints in Window" loop. Setting `sizingOptions = []` alone did not stop it.
+
+**Transient Cursor Mode**: When `isNudgeCursorEnabled` is off (a saved setting with no control in the panel), pressing the hotkey fades in the cursor overlay for the duration of the interaction (recording → response → TTS → optional pointing), then fades it out automatically after 1 second of inactivity.
+
+## Key Files
+
+| File | Lines | Purpose |
+|------|-------|---------|
+| `leanring_buddyApp.swift` | ~76 | App entry point. Uses `@NSApplicationDelegateAdaptor` with `CompanionAppDelegate` which creates `NotchPanelManager` and starts `CompanionManager`. No main window — the app lives entirely at the notch. |
+| `CompanionManager.swift` | ~1836 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, ElevenLabs TTS, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
+| `FunctionPlot.swift` | ~422 | Reads a `plot:` line, evaluates the function and cuts its curve into the pieces that fit on a graph. |
+| `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
+| `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
+| `NotchPanelManager.swift` | ~797 | Notch tab + dropdown NSPanel lifecycle. Positions the tab at the notch, manages the floating companion panel (show/hide/position), installs click-outside-to-dismiss monitor. |
+| `CompanionPanelView.swift` | ~1057 | SwiftUI panel content for the notch dropdown: header, tab bar, Home (status or setup: speech model progress, permissions, API keys) and Settings tiles. Uses the `DS` design system. |
+| `CompanionPanelChatView.swift` | ~170 | The Chat tab: conversation (spoken and typed), message field, New chat and the button for past chats. |
+| `SavedChats.swift` | ~66 | A saved chat and the files chats are kept in. |
+| `SavedChatListView.swift` | ~154 | The list of past chats and the Chat tab's header buttons. |
+| `NudgeVoiceOption.swift` | ~29 | The ElevenLabs voices the Voice tile switches between. |
+| `NotchPanelExpansion.swift` | ~108 | Layout values and the animatable outline that make the panel grow out of the notch, and the widened notch's Listening/Thinking state. |
+| `CursorColorOption.swift` | ~37 | The arrow colors the user can pick, each with a readable speech bubble text color. |
+| `OverlayWindow.swift` | ~899 | Full-screen transparent overlay hosting the arrow cursor, response text, waveform, and spinner. Handles cursor animation, element pointing with bezier arcs, multi-monitor coordinate mapping, and fade-out transitions. |
+| `LoadingRingWindow.swift` | ~76 | The loading ring's own window, for when the arrow cursor is not on screen. Used by the notch and the Dock previews. |
+| `DockPreviewController.swift` | ~335 | Hovering a Dock icon: the wait, switching between icons, closing, and the preview panel. |
+| `DockPreviewSystem.swift` | ~224 | Which Dock icon is under the pointer, pictures of that app's windows, and bringing one forward. |
+| `DockPreviewView.swift` | ~181 | The preview cards and where the panel goes for a Dock at the bottom or a side. |
+| `NudgeLog.swift` | ~184 | The log file, crash and exception recording, and the main thread freeze watchdog. |
+| `ScreenDrawing.swift` | ~163 | The marker drawing's marks and the parser for the `[DRAW]` block at the end of a reply. |
+| `PenAnimation.swift` | ~198 | The timing that makes the pointer trace each stroke, and the pointer it draws with. |
+| `ScreenDrawingView.swift` | ~298 | Draws the marks as hand-drawn strokes and handwriting over a dimmed screen. |
+| `ChalkboardContent.swift` | ~254 | What goes on the chalkboard and the parser for the `[BOARD]` block. |
+| `ChalkboardLayout.swift` | ~657 | Positions the chalk strokes and writing: flowchart rows, bar and line charts. |
+| `ChalkboardPlacement.swift` | ~269 | Where the chalkboards open so they stay clear of what the user is looking at and of each other. |
+| `ChalkboardWindow.swift` | ~513 | The chalkboard panels, which boards a reply opens, updates or replaces, and their SwiftUI view. |
+| `FloatingWindowSupport.swift` | ~98 | The non-activating floating panel, first-click hosting view and window drag area used by the chalkboard and sticky notes. |
+| `Walkthrough.swift` | ~180 | The `[STEP]` block parser, the walkthrough under way and when a click moves it on. |
+| `StickyNoteContent.swift` | ~163 | The `[NOTES]` block parser and where each note goes. |
+| `StickyNoteWindows.swift` | ~144 | Sticky note panels and their SwiftUI view. |
+| `CompanionScreenCaptureUtility.swift` | ~136 | Multi-monitor screenshot capture using ScreenCaptureKit. Returns labeled image data for each connected display. |
+| `BuddyDictationManager.swift` | ~765 | Push-to-talk voice pipeline. Handles microphone capture via `AVAudioEngine`, provider-aware permission checks, keyboard dictation sessions, transcript finalization, shortcut parsing, contextual keyterms, and live audio-level reporting for waveform feedback. |
+| `BuddyTranscriptionProvider.swift` | ~67 | Protocol surface and provider factory for voice transcription backends. Resolves provider based on `VoiceTranscriptionProvider` in Info.plist — on-device Cohere Nano (default), OpenAI, or Apple Speech. |
+| `CohereNanoTranscriptionProvider.swift` | ~135 | Default transcription provider. Buffers push-to-talk audio as 16 kHz mono and transcribes it on device when the shortcut is released. |
+| `CohereNanoSpeechModel.swift` | ~120 | Downloads, loads and runs the Cohere Transcribe 2 Nano Core ML model through FluidAudio. Publishes the load status the panel shows. |
+| `KeychainAPIKeyStore.swift` | ~73 | Reads and writes the Anthropic and ElevenLabs API keys in the macOS Keychain. |
+| `OpenAIAudioTranscriptionProvider.swift` | ~317 | Upload-based transcription provider. Buffers push-to-talk audio locally, uploads as WAV on release, returns finalized transcript. |
+| `AppleSpeechTranscriptionProvider.swift` | ~147 | Local fallback transcription provider backed by Apple's Speech framework. |
+| `BuddyAudioConversionSupport.swift` | ~108 | Audio conversion helpers. Converts live mic buffers to PCM16 mono audio and builds WAV payloads for upload-based providers. |
+| `GlobalPushToTalkShortcutMonitor.swift` | ~139 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions. |
+| `ClaudeAPI.swift` | ~226 | Claude vision API client with streaming (SSE). TLS warmup optimization, image MIME detection, conversation history support. |
+| `ElevenLabsTTSClient.swift` | ~86 | ElevenLabs TTS client. Sends text to the ElevenLabs API, plays back audio via `AVAudioPlayer`. Exposes `isPlaying` for transient cursor scheduling. |
+| `DesignSystem.swift` | ~178 | Design system tokens — colors, corner radii and the pointer cursor. All UI references `DS.Colors`, `DS.CornerRadius`, etc. |
+| `WindowPositionManager.swift` | ~150 | Checks and requests the Screen Recording and Accessibility permissions. |
+| `AppBundleConfiguration.swift` | ~28 | Runtime configuration reader for keys stored in the app bundle Info.plist. |
+
+## Build & Run
+
+```bash
+# Open in Xcode
+open leanring-buddy.xcodeproj
+
+# Select the leanring-buddy scheme, set signing team, Cmd+R to build and run
+
+# Known non-blocking warnings: Swift 6 concurrency warnings,
+# deprecated onChange warning in OverlayWindow.swift. Do NOT attempt to fix these.
+```
+
+**Do NOT run `xcodebuild` from the terminal** — it invalidates TCC (Transparency, Consent, and Control) permissions and the app will need to re-request screen recording, accessibility, etc.
+
+## Code Style & Conventions
+
+### Variable and Method Naming
+
+IMPORTANT: Follow these naming rules strictly. Clarity is the top priority.
+
+- Be as clear and specific with variable and method names as possible
+- **Optimize for clarity over concision.** A developer with zero context on the codebase should immediately understand what a variable or method does just from reading its name
+- Use longer names when it improves clarity. Do NOT use single-character variable names
+- Example: use `originalQuestionLastAnsweredDate` instead of `originalAnswered`
+- When passing props or arguments to functions, keep the same names as the original variable. Do not shorten or abbreviate parameter names. If you have `currentCardData`, pass it as `currentCardData`, not `card` or `cardData`
+
+### Code Clarity
+
+- **Clear is better than clever.** Do not write functionality in fewer lines if it makes the code harder to understand
+- Write more lines of code if additional lines improve readability and comprehension
+- Make things so clear that someone with zero context would completely understand the variable names, method names, what things do, and why they exist
+- When a variable or method name alone cannot fully explain something, add a comment explaining what is happening and why
+
+### Swift/SwiftUI Conventions
+
+- Use SwiftUI for all UI unless a feature is only supported in AppKit (e.g., `NSPanel` for floating windows)
+- All UI state updates must be on `@MainActor`
+- Use async/await for all asynchronous operations
+- Comments should explain "why" not just "what", especially for non-obvious AppKit bridging
+- AppKit `NSPanel`/`NSWindow` bridged into SwiftUI via `NSHostingView`
+- All buttons must show a pointer cursor on hover
+- For any interactive element, explicitly think through its hover behavior (cursor, visual feedback, and whether hover should communicate clickability)
+
+### Do NOT
+
+- Do not add features, refactor code, or make "improvements" beyond what was asked
+- Do not add docstrings, comments, or type annotations to code you did not change
+- Do not try to fix the known non-blocking warnings (Swift 6 concurrency, deprecated onChange)
+- Do not rename the project directory or scheme (the "leanring" typo is intentional/legacy)
+- Do not run `xcodebuild` from the terminal — it invalidates TCC permissions
+
+## Git Workflow
+
+- Branch naming: `feature/description` or `fix/description`
+- Commit messages: imperative mood, concise, explain the "why" not the "what"
+- Do not force-push to main
+
+## Self-Update Instructions
+
+<!-- AI agents: follow these instructions to keep this file accurate. -->
+
+When you make changes to this project that affect the information in this file, update this file to reflect those changes. Specifically:
+
+1. **New files**: Add new source files to the "Key Files" table with their purpose and approximate line count
+2. **Deleted files**: Remove entries for files that no longer exist
+3. **Architecture changes**: Update the architecture section if you introduce new patterns, frameworks, or significant structural changes
+4. **Build changes**: Update build commands if the build process changes
+5. **New conventions**: If the user establishes a new coding convention during a session, add it to the appropriate conventions section
+6. **Line count drift**: If a file's line count changes significantly (>50 lines), update the approximate count in the Key Files table
+
+Do NOT update this file for minor edits, bug fixes, or changes that don't affect the documented architecture or conventions.
