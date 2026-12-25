@@ -90,6 +90,17 @@ enum DS {
         static let chalkGreen = Color(hex: "#9BE59B")
         static let chalkPink = Color(hex: "#FFA3BD")
 
+        // ── Paper Board ──────────────────────────────────────────────
+
+        static let paperSurface = Color(hex: "#F7F1E6")
+        static let paperEdge = Color(hex: "#E2D8C4")
+        static let paperGridLine = Color(hex: "#E9E0CF")
+        static let paperInk = Color(hex: "#2B2A28")
+        static let paperAmber = Color(hex: "#A65A0C")
+        static let paperBlue = Color(hex: "#2D63B8")
+        static let paperGreen = Color(hex: "#2E7D46")
+        static let paperPink = Color(hex: "#B83568")
+
         // ── Sticky Notes ─────────────────────────────────────────────
 
         static let noteYellow = Color(hex: "#FFE66D")

@@ -299,6 +299,15 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    /// How the drawing boards look, chosen in Settings.
+    @Published private(set) var selectedBoardStyle = UserDefaults.standard.string(forKey: BoardStyle.storageKey)
+        .flatMap(BoardStyle.init(rawValue:)) ?? .chalk
+
+    func setSelectedBoardStyle(_ boardStyle: BoardStyle) {
+        selectedBoardStyle = boardStyle
+        UserDefaults.standard.set(boardStyle.rawValue, forKey: BoardStyle.storageKey)
+    }
+
     @Published private(set) var selectedSubtitleStyle = UserDefaults.standard.string(forKey: "selectedSubtitleStyle")
         .flatMap(SubtitleStyle.init(rawValue:)) ?? .highlighter
 
@@ -1118,6 +1127,12 @@ final class CompanionManager: ObservableObject {
         """
     }
 
+    private static let paperBoardPromptAddition = """
+
+
+    the user has set their boards to paper, so they are cream grid paper with dark ink, not black. call one a board, never a chalkboard or blackboard.
+    """
+
     private static let controlListPromptAddition = """
 
 
@@ -1273,6 +1288,9 @@ final class CompanionManager: ObservableObject {
                     systemPrompt += Self.typedMessagePromptAddition
                 }
                 // The user may have closed some boards since they were put up
+                if selectedBoardStyle == .paper {
+                    systemPrompt += Self.paperBoardPromptAddition
+                }
                 systemPrompt += "\n\n" + chalkboardWindowManager.descriptionForClaude(in: screenCaptures)
                 if let modelDescription = model3DWindowManager.descriptionForClaude(in: screenCaptures) {
                     systemPrompt += "\n\n" + modelDescription

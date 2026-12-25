@@ -388,6 +388,15 @@ struct CompanionPanelView: View {
                 ) {
                     isShowingSubtitleStyles.toggle()
                 }
+
+                settingsTile(
+                    title: "Board",
+                    value: companionManager.selectedBoardStyle.displayName,
+                    iconName: "rectangle.and.pencil.and.ellipsis",
+                    chipColor: DS.Colors.panelIntroChip
+                ) {
+                    companionManager.setSelectedBoardStyle(companionManager.selectedBoardStyle.next)
+                }
             }
 
             if isShowingSubtitleStyles {

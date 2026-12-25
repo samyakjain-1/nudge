@@ -13,6 +13,7 @@ struct GuideMarkView: View {
     /// The screen this overlay covers, in AppKit coordinates.
     let screenFrame: CGRect
     let markerColor: Color
+    @AppStorage(BoardStyle.storageKey) private var boardStyle: BoardStyle = .chalk
 
     var body: some View {
         if let mark = player.mark {
@@ -43,18 +44,21 @@ struct GuideMarkView: View {
         let penTimeline = PenTimeline(penPaths: [strokePath], restingPoint: departurePoint, maximumDuration: 1.1)
         let progress = penTimeline.progress(ofStroke: 0, at: elapsedTime)
 
+        // Words on a board are marked like its own pen would, or white is lost on paper
+        let inkColor = mark.target.shape == .writing ? boardStyle.penColor(arrowColor: markerColor) : markerColor
+
         return ZStack(alignment: .topLeading) {
             switch kind {
             case .highlight where mark.target.shape == .writing:
                 strokePath
                     .trim(from: 0, to: progress)
-                    .stroke(markerColor.opacity(0.38), style: StrokeStyle(lineWidth: targetFrame.height + 4, lineCap: .butt))
+                    .stroke(inkColor.opacity(0.38), style: StrokeStyle(lineWidth: targetFrame.height + 4, lineCap: .butt))
             case .point:
-                pulsingRing(at: CGPoint(x: targetFrame.midX, y: targetFrame.midY), elapsedTime: elapsedTime)
+                pulsingRing(at: CGPoint(x: targetFrame.midX, y: targetFrame.midY), elapsedTime: elapsedTime, color: inkColor)
             default:
                 strokePath
                     .trim(from: 0, to: progress)
-                    .stroke(markerColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+                    .stroke(inkColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
                     .shadow(color: .black.opacity(0.45), radius: 2)
                     // A round line cap would otherwise show as a dot before its turn
                     .opacity(progress > 0 ? 1 : 0)
@@ -62,16 +66,16 @@ struct GuideMarkView: View {
 
             // Stays where the stroke ended
             PenCursor(
-                color: markerColor,
+                color: inkColor,
                 tipPosition: penTimeline.penPosition(at: elapsedTime, returningTo: strokePath.currentPoint)
             )
         }
     }
 
-    private func pulsingRing(at center: CGPoint, elapsedTime: TimeInterval) -> some View {
+    private func pulsingRing(at center: CGPoint, elapsedTime: TimeInterval, color: Color) -> some View {
         let pulse = CGFloat((elapsedTime * 0.9).truncatingRemainder(dividingBy: 1))
         return Circle()
-            .stroke(markerColor, lineWidth: 2.5)
+            .stroke(color, lineWidth: 2.5)
             .frame(width: 16 + pulse * 30, height: 16 + pulse * 30)
             .opacity(Double(1 - pulse))
             .position(center)

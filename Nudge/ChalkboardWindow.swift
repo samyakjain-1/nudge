@@ -2,7 +2,7 @@
 //  ChalkboardWindow.swift
 //  Nudge
 //
-//  The black chalkboards: floating windows that stay up until they are closed.
+//  The drawing boards, chalk or paper: floating windows that stay up until they are closed.
 //  They can be dragged, and take no focus from the app the user is working in.
 //
 
@@ -429,6 +429,7 @@ struct ChalkboardView: View {
 
     @State private var drawingStartDate = Date()
     @State private var hasFinishedDrawing = false
+    @AppStorage(BoardStyle.storageKey) private var boardStyle: BoardStyle = .chalk
 
     var body: some View {
         let penTimeline = self.penTimeline
@@ -436,10 +437,17 @@ struct ChalkboardView: View {
 
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: DS.CornerRadius.large)
-                .fill(DS.Colors.boardSurface)
+                .fill(boardStyle.surfaceColor)
+                .overlay {
+                    if boardStyle == .paper {
+                        PaperGrid()
+                            .stroke(DS.Colors.paperGridLine, lineWidth: 1)
+                            .clipShape(RoundedRectangle(cornerRadius: DS.CornerRadius.large))
+                    }
+                }
                 .overlay(
                     RoundedRectangle(cornerRadius: DS.CornerRadius.large)
-                        .strokeBorder(DS.Colors.boardFrame, lineWidth: 8)
+                        .strokeBorder(boardStyle.frameColor, lineWidth: boardStyle.frameWidth)
                 )
 
             // Dragging anywhere on the board moves it
@@ -453,11 +461,15 @@ struct ChalkboardView: View {
 
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(layout.elements.enumerated()), id: \.offset) { elementIndex, element in
-                        elementView(element, progress: penTimeline.progress(ofStroke: elementIndex, at: elapsedTime))
+                        let progress = penTimeline.progress(ofStroke: elementIndex, at: elapsedTime)
+                        if boardStyle == .paper, let boxFrame = layout.boxFramesByElementIndex[elementIndex] {
+                            boxTint(boxFrame, elementIndex: elementIndex, progress: progress)
+                        }
+                        elementView(element, progress: progress)
                     }
 
                     if elapsedTime >= 0 && elapsedTime < penTimeline.duration {
-                        PenCursor(color: penColor, tipPosition: penTimeline.penPosition(at: elapsedTime))
+                        PenCursor(color: boardStyle.penColor(arrowColor: penColor), tipPosition: penTimeline.penPosition(at: elapsedTime))
                     }
                 }
                 .frame(width: boardSize.width, height: boardSize.height, alignment: .topLeading)
@@ -500,14 +512,24 @@ struct ChalkboardView: View {
         Button(action: onClose) {
             Image(systemName: "xmark")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundColor(DS.Colors.chalkWhite)
+                .foregroundColor(boardStyle.closeButtonColor)
                 .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.white.opacity(0.12)))
+                .background(Circle().fill(boardStyle.closeButtonBackground))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .pointerCursor()
         .accessibilityLabel("Close board")
+    }
+
+    /// The color behind a flowchart box, which fills in as its outline is drawn.
+    private func boxTint(_ boxFrame: CGRect, elementIndex: Int, progress: CGFloat) -> some View {
+        let boxNumber = layout.boxFramesByElementIndex.keys.filter { $0 < elementIndex }.count
+        return RoundedRectangle(cornerRadius: DS.CornerRadius.small)
+            .fill(BoardStyle.boxTints[boxNumber % BoardStyle.boxTints.count].opacity(0.55))
+            .frame(width: boxFrame.width, height: boxFrame.height)
+            .offset(x: boxFrame.minX, y: boxFrame.minY)
+            .opacity(Double(progress))
     }
 
     @ViewBuilder
@@ -516,14 +538,14 @@ struct ChalkboardView: View {
         case .stroke(let path, let chalkColor, let lineWidth):
             path
                 .trim(from: 0, to: progress)
-                .stroke(chalkColor.color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+                .stroke(boardStyle.color(for: chalkColor), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
                 // A round line cap would otherwise show as a dot before its turn
                 .opacity(progress > 0 ? 1 : 0)
 
         case .writing(let text, let frame, let fontSize, let chalkColor, let alignment):
             Text(text)
                 .font(.custom(ChalkboardLayout.fontName, size: fontSize))
-                .foregroundColor(chalkColor.color)
+                .foregroundColor(boardStyle.color(for: chalkColor))
                 .multilineTextAlignment(alignment)
                 .frame(width: frame.width, height: frame.height, alignment: alignment == .leading ? .topLeading : .top)
                 // Uncovered from left to right, as the pointer passes

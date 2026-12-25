@@ -48,6 +48,8 @@ struct ChalkboardLayout {
 
     let elements: [ChalkboardElement]
     let graphs: [Graph]
+    /// Which of the elements are the outlines of flowchart boxes, with each box.
+    let boxFramesByElementIndex: [Int: CGRect]
     let height: CGFloat
 
     private static let sectionSpacing: CGFloat = 26
@@ -165,6 +167,7 @@ struct ChalkboardLayout {
 
         elements = builder.elements
         graphs = builder.graphs
+        boxFramesByElementIndex = builder.boxFramesByElementIndex
         height = max(0, builder.cursorY - Self.sectionSpacing)
     }
 
@@ -172,6 +175,7 @@ struct ChalkboardLayout {
         let width: CGFloat
         var elements: [ChalkboardElement] = []
         var graphs: [Graph] = []
+        var boxFramesByElementIndex: [Int: CGRect] = [:]
         /// The top of the next section.
         var cursorY: CGFloat = 0
         /// The words already written on arrows, which later ones stay clear of.
@@ -315,6 +319,7 @@ struct ChalkboardLayout {
             // Drawn row by row, each box followed by the arrows leaving it
             for nodeIndex in nodesByRow.flatMap({ $0 }) {
                 let boxFrame = boxFrames[nodeIndex]
+                boxFramesByElementIndex[elements.count] = boxFrame
                 stroke(ChalkStrokes.box(boxFrame))
 
                 let boxWidth = boxFrame.width
