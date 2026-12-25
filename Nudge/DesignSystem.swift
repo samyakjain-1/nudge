@@ -106,6 +106,12 @@ enum DS {
         /// Marks made with the highlighter are yellow whatever the arrow color.
         static let highlighterYellow = Color(hex: "#FFE500")
 
+        // ── Keycaps ──────────────────────────────────────────────────
+
+        static let keycapTop = Color(hex: "#3A3A3E")
+        static let keycapBottom = Color(hex: "#242427")
+        static let keycapLip = Color(hex: "#4A4A50")
+
         // ── Notch States ─────────────────────────────────────────────
 
         static let notchListening = Color(hex: "#3FD8E8")

@@ -94,7 +94,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
 | `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
 | `NotchPanelManager.swift` | ~857 | Notch tab + dropdown NSPanel lifecycle. Positions the tab at the notch, manages the floating companion panel (show/hide/position), installs click-outside-to-dismiss monitor. |
-| `CompanionPanelView.swift` | ~1092 | SwiftUI panel content for the notch dropdown: header, tab bar, Home (status or setup: speech and voice model progress, permissions, API key) and Settings tiles. Uses the `DS` design system. |
+| `CompanionPanelView.swift` | ~1164 | SwiftUI panel content for the notch dropdown: header, tab bar, Home (status or setup: speech and voice model progress, permissions, API key) and Settings tiles. Uses the `DS` design system. |
 | `CompanionPanelChatView.swift` | ~170 | The Chat tab: conversation (spoken and typed), message field, New chat and the button for past chats. |
 | `SavedChats.swift` | ~69 | A saved chat and the files chats are kept in. |
 | `SavedChatListView.swift` | ~154 | The list of past chats and the Chat tab's header buttons. |

@@ -200,6 +200,7 @@ struct CompanionPanelView: View {
 
             if isSetupComplete {
                 readyCard
+                shortcutKeysCard
                 quickSettingPills
             } else {
                 setupSteps
@@ -250,20 +251,82 @@ struct CompanionPanelView: View {
                     .frame(width: 24, height: 24)
                     .rotationEffect(.degrees(-35))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(statusText)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(DS.Colors.textPrimary)
-
-                    Text("Hold ⌃ ⌥ to talk, ⌘ ⇧ to dictate")
-                        .font(.system(size: 12))
-                        .foregroundColor(DS.Colors.textTertiary)
-                }
+                Text(statusText)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(DS.Colors.textPrimary)
 
                 Spacer()
             }
             .padding(.vertical, 4)
         }
+    }
+
+    private var shortcutKeysCard: some View {
+        panelCard {
+            VStack(spacing: 10) {
+                shortcutKeysRow(actionName: "Talk", gestureName: "hold", keySymbols: ["⌃", "⌥"],
+                                spokenDescription: "Talk: hold control and option")
+                shortcutKeysRow(actionName: "Type", gestureName: "tap twice", keySymbols: ["⌃"], isTappedTwice: true,
+                                spokenDescription: "Type: tap control twice")
+                shortcutKeysRow(actionName: "Dictate", gestureName: "hold", keySymbols: ["⌘", "⇧"],
+                                spokenDescription: "Dictate: hold command and shift")
+            }
+        }
+    }
+
+    private func shortcutKeysRow(
+        actionName: String,
+        gestureName: String,
+        keySymbols: [String],
+        isTappedTwice: Bool = false,
+        spokenDescription: String
+    ) -> some View {
+        HStack(spacing: 6) {
+            Text(actionName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(DS.Colors.textPrimary)
+
+            Text(gestureName)
+                .font(.system(size: 12))
+                .foregroundColor(DS.Colors.textTertiary)
+
+            Spacer()
+
+            ForEach(keySymbols, id: \.self) { keySymbol in
+                keycap(keySymbol)
+            }
+
+            if isTappedTwice {
+                Text("×2")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DS.Colors.textTertiary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenDescription)
+    }
+
+    /// Drawn like a key on the keyboard, with a lip along the bottom. Not a button.
+    private func keycap(_ keySymbol: String) -> some View {
+        let keycapShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+
+        return Text(keySymbol)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundColor(DS.Colors.textPrimary)
+            .frame(width: 28, height: 24)
+            .background {
+                // The lip is a second key shape peeking out underneath
+                keycapShape
+                    .fill(DS.Colors.keycapLip)
+                    .offset(y: 2)
+                keycapShape
+                    .fill(LinearGradient(
+                        colors: [DS.Colors.keycapTop, DS.Colors.keycapBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ))
+            }
+            .overlay(keycapShape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
     }
 
     /// The current model and color at a glance; both lead to Settings.
