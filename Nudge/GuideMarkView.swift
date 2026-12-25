@@ -52,13 +52,13 @@ struct GuideMarkView: View {
             case .highlight where mark.target.shape == .writing:
                 strokePath
                     .trim(from: 0, to: progress)
-                    .stroke(inkColor.opacity(0.38), style: StrokeStyle(lineWidth: targetFrame.height + 4, lineCap: .butt))
+                    .stroke(DS.Colors.highlighterYellow.opacity(0.4), style: StrokeStyle(lineWidth: targetFrame.height + 4, lineCap: .butt))
             case .point:
                 pulsingRing(at: CGPoint(x: targetFrame.midX, y: targetFrame.midY), elapsedTime: elapsedTime, color: inkColor)
             default:
                 strokePath
                     .trim(from: 0, to: progress)
-                    .stroke(inkColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+                    .stroke(kind == .highlight ? DS.Colors.highlighterYellow : inkColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
                     .shadow(color: .black.opacity(0.45), radius: 2)
                     // A round line cap would otherwise show as a dot before its turn
                     .opacity(progress > 0 ? 1 : 0)

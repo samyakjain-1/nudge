@@ -101,6 +101,11 @@ enum DS {
         static let paperGreen = Color(hex: "#2E7D46")
         static let paperPink = Color(hex: "#B83568")
 
+        // ── Highlighter ──────────────────────────────────────────────
+
+        /// Marks made with the highlighter are yellow whatever the arrow color.
+        static let highlighterYellow = Color(hex: "#FFE500")
+
         // ── Sticky Notes ─────────────────────────────────────────────
 
         static let noteYellow = Color(hex: "#FFE66D")
