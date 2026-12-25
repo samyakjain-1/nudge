@@ -247,6 +247,8 @@ final class CompanionManager: ObservableObject {
     let stickyNoteWindowManager = StickyNoteWindowManager()
     let pictureWindowManager = PictureWindowManager()
     let guidePlayer = GuidePlayer()
+    /// The line the pointer traces while the push-to-talk keys are held.
+    let screenTraceRecorder = ScreenTraceRecorder()
     /// True while the pointer is busy marking what is being explained.
     @Published private(set) var isGuidingPointer = false
     let model3DWindowManager = Model3DWindowManager()
@@ -648,6 +650,7 @@ final class CompanionManager: ObservableObject {
             .escapeKeyPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
+                self?.screenTraceRecorder.clear()
                 self?.clearScreenDrawing()
                 self?.guidePlayer.stop()
                 self?.stopWalkthrough()
@@ -686,6 +689,9 @@ final class CompanionManager: ObservableObject {
             pendingUserMessage = nil
             clearDetectedElementLocation()
 
+            // Whatever the pointer goes around from now on is what they're asking about
+            screenTraceRecorder.startTracing()
+
             // Dismiss the onboarding prompt if it's showing
             if showOnboardingPrompt {
                 withAnimation(.easeOut(duration: 0.3)) {
@@ -709,13 +715,20 @@ final class CompanionManager: ObservableObject {
                     submitDraftText: { [weak self] finalTranscript in
                         self?.lastTranscript = finalTranscript
                         print("🗣️ Companion received transcript: \(finalTranscript)")
-                        self?.sendTranscriptToClaudeWithScreenshot(transcript: finalTranscript, shouldSpeakReply: true)
+                        self?.sendTranscriptToClaudeWithScreenshot(
+                            transcript: finalTranscript,
+                            shouldSpeakReply: true,
+                            screenTrace: self?.screenTraceRecorder.takeTraceForRequest()
+                        )
                     }
                 )
             }
         case .released:
             if isPushToTalkShortcutHeld {
                 frontWindowControlsTask = startReadingFrontWindowControls()
+                screenTraceRecorder.stopTracing(isDictationInProgress: { [weak self] in
+                    self?.buddyDictationManager.isDictationInProgress ?? false
+                })
             }
             isPushToTalkShortcutHeld = false
             // Cancel the pending start task in case the user released the shortcut
@@ -1093,6 +1106,18 @@ final class CompanionManager: ObservableObject {
     this particular message was typed into the chat panel, and your reply will be shown there as text instead of being spoken.
     """
 
+    private static func screenTracePromptAddition(lineColorName: String) -> String {
+        """
+
+
+        circled things:
+        while talking, the user traced on their screen with their pointer. it shows as a \(lineColorName) line on the screenshot, noted in that screen's label.
+        - words like "this", "that" or "here" mean what is inside the loop, or under the line if they swiped across something.
+        - the line can include the way the pointer got there, or be a movement they didn't mean. if what they said has nothing to do with it, ignore it.
+        - it's their line, not yours, and it isn't part of what's on their screen. don't mention it unless it matters.
+        """
+    }
+
     private static let controlListPromptAddition = """
 
 
@@ -1138,11 +1163,18 @@ final class CompanionManager: ObservableObject {
     private func sendTranscriptToClaudeWithScreenshot(
         transcript: String,
         shouldSpeakReply: Bool,
-        isAfterWalkthroughClick: Bool = false
+        isAfterWalkthroughClick: Bool = false,
+        screenTrace: ScreenTrace? = nil
     ) {
+        // A typed message or a walkthrough click has nothing to do with a line still on screen
+        if screenTrace == nil {
+            screenTraceRecorder.clear()
+        }
+
         if walkthrough != nil {
             if Walkthrough.isStopRequest(transcript) {
                 frontWindowControlsTask = nil
+                screenTraceRecorder.clear()
                 stopWalkthrough()
                 return
             }
@@ -1165,6 +1197,12 @@ final class CompanionManager: ObservableObject {
         currentResponseTask = Task {
             // Stay in processing (spinner) state — no streaming text displayed
             voiceState = .processing
+            // However this request ends, its line goes
+            defer {
+                if let screenTrace {
+                    screenTraceRecorder.clear(screenTrace)
+                }
+            }
 
             do {
                 // Capture all connected screens so the AI has full context
@@ -1186,6 +1224,8 @@ final class CompanionManager: ObservableObject {
                 }
                 let mainScreenHeight = NSScreen.screens.first?.frame.maxY ?? 0
                 var isControlListIncluded = false
+                var isScreenTraceIncluded = false
+                let screenTraceColor = selectedCursorColor
 
                 // Build image labels with the actual screenshot pixel dimensions
                 // so Claude's coordinate space matches the image it sees. We
@@ -1203,12 +1243,31 @@ final class CompanionManager: ObservableObject {
                         label += "\n\n" + controlList
                         isControlListIncluded = true
                     }
-                    return (data: capture.imageData, label: label)
+                    var imageData = capture.imageData
+                    if let tracedScreenshot = screenTrace?.drawn(
+                        onScreenshot: capture.imageData,
+                        displayFrame: capture.displayFrame,
+                        lineColor: NSColor(screenTraceColor.color)
+                    ) {
+                        imageData = tracedScreenshot.imageData
+                        isScreenTraceIncluded = true
+                        let coveredPixels = tracedScreenshot.coveredPixels
+                        label += "\n\nthe user traced the line on this screen with their pointer while speaking. "
+                            + "it covers \(Int(coveredPixels.minX)),\(Int(coveredPixels.minY)) "
+                            + "to \(Int(coveredPixels.maxX)),\(Int(coveredPixels.maxY))."
+                    }
+                    return (data: imageData, label: label)
                 }
 
                 var systemPrompt = Self.companionVoiceResponseSystemPrompt
                 if isControlListIncluded {
                     systemPrompt += Self.controlListPromptAddition
+                }
+                if isScreenTraceIncluded {
+                    NudgeLog.record("sending a traced line with the screenshot")
+                    systemPrompt += Self.screenTracePromptAddition(
+                        lineColorName: screenTraceColor.displayName.lowercased()
+                    )
                 }
                 if !shouldSpeakReply {
                     systemPrompt += Self.typedMessagePromptAddition
@@ -1259,6 +1318,11 @@ final class CompanionManager: ObservableObject {
                 }
 
                 guard !Task.isCancelled else { return }
+
+                // The answer is in, so the line has done its job
+                if let screenTrace {
+                    screenTraceRecorder.clear(screenTrace)
+                }
 
                 let drawingReply = DrawingReply(fullReplyText: fullResponseText)
 

@@ -232,6 +232,13 @@ struct CompanionCursorView: View {
                 .transition(.opacity)
             }
 
+            // What the user is circling to ask about
+            ScreenTraceView(
+                recorder: companionManager.screenTraceRecorder,
+                screenFrame: screenFrame,
+                lineColor: cursorColor
+            )
+
             // The arrow marking what is being explained on Nudge's own windows
             GuideMarkView(player: companionManager.guidePlayer, screenFrame: screenFrame, markerColor: cursorColor)
 

@@ -46,6 +46,8 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 
 **Global Push-To-Talk Shortcut**: Background push-to-talk uses a listen-only `CGEvent` tap instead of an AppKit global monitor so modifier-based shortcuts like `ctrl + option` are detected more reliably while the app is running in the background.
 
+**Circle, Then Ask**: While the push-to-talk keys are held, `ScreenTraceRecorder` follows the mouse pointer (no click, which would reach the app underneath) and the overlay shows the path in the arrow color once it is long enough to be deliberate (150 points, spanning 40). On release it is drawn onto the screenshot of each display it crosses, its box is added to that screen's label, and the system prompt says to read "this" as what was traced. The line goes when the reply is in, on Esc, on the next request, or if nothing was said. Typed messages never carry one, and it is not kept in history.
+
 **Web Search**: Spoken and typed requests give Claude Anthropic's server-side web search tool (`web_search_20250305`, three searches at most; $10 per 1,000 plus tokens), and Claude decides when to use it. The system prompt gets today's date and tells it not to announce searches, read out addresses or put private things from the screen in a query. Only the reply's text is kept, so citations and results are not shown or sent back as history. If the account has web search turned off, the request is retried without it. The log records that a search happened, never the query.
 
 **Front App Controls**: Each request also tells Claude the names, centers and sizes (in screenshot pixels) of the buttons, links, fields and menu bar titles in the front app's focused window, read through Accessibility, so it can point without estimating. The list is added to that screen's image label and is not kept in history. `FrontWindowControlReader` starts when the push-to-talk keys are released (so positions match the screenshot), runs off the main thread, stops after 1.5s or 150 controls, and leaves out typed text. Only the count and time are logged. Chromium browsers get `AXEnhancedUserInterface` turned on so they describe their pages.
@@ -99,6 +101,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `DockPreviewSystem.swift` | ~224 | Which Dock icon is under the pointer, pictures of that app's windows, and bringing one forward. |
 | `DockPreviewView.swift` | ~181 | The preview cards and where the panel goes for a Dock at the bottom or a side. |
 | `NudgeLog.swift` | ~184 | The log file, crash and exception recording, and the main thread freeze watchdog. |
+| `ScreenTrace.swift` | ~238 | The line the pointer traces while the keys are held: recording it, showing it and drawing it onto the screenshot. |
 | `ScreenDrawing.swift` | ~176 | The marker drawing's marks and the parser for the `[DRAW]` block at the end of a reply. |
 | `PenAnimation.swift` | ~198 | The timing that makes the pointer trace each stroke, and the pointer it draws with. |
 | `ScreenDrawingView.swift` | ~298 | Draws the marks as hand-drawn strokes and handwriting over a dimmed screen. |
