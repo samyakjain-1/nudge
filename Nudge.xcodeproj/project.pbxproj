@@ -16,37 +16,37 @@
 			containerPortal = 28F22CB72F56440300A0FC59 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 28F22CBE2F56440300A0FC59;
-			remoteInfo = "Nudge";
+			remoteInfo = Nudge;
 		};
 		28F22CD72F56440300A0FC59 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 28F22CB72F56440300A0FC59 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 28F22CBE2F56440300A0FC59;
-			remoteInfo = "Nudge";
+			remoteInfo = Nudge;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		28F22CBF2F56440300A0FC59 /* Nudge.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nudge.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		28F22CCC2F56440300A0FC59 /* NudgeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "NudgeTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
-		28F22CD62F56440300A0FC59 /* NudgeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "NudgeUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		28F22CCC2F56440300A0FC59 /* NudgeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NudgeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		28F22CD62F56440300A0FC59 /* NudgeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NudgeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		28F22CC12F56440300A0FC59 /* Nudge */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = "Nudge";
+			path = Nudge;
 			sourceTree = "<group>";
 		};
 		28F22CCF2F56440300A0FC59 /* NudgeTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = "NudgeTests";
+			path = NudgeTests;
 			sourceTree = "<group>";
 		};
 		28F22CD92F56440300A0FC59 /* NudgeUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = "NudgeUITests";
+			path = NudgeUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -115,11 +115,11 @@
 			fileSystemSynchronizedGroups = (
 				28F22CC12F56440300A0FC59 /* Nudge */,
 			);
-			name = "Nudge";
+			name = Nudge;
 			packageProductDependencies = (
 				BB00CC022F6500020039DA55 /* FluidAudio */,
 			);
-			productName = "Nudge";
+			productName = Nudge;
 			productReference = 28F22CBF2F56440300A0FC59 /* Nudge.app */;
 			productType = "com.apple.product-type.application";
 		};
@@ -139,10 +139,10 @@
 			fileSystemSynchronizedGroups = (
 				28F22CCF2F56440300A0FC59 /* NudgeTests */,
 			);
-			name = "NudgeTests";
+			name = NudgeTests;
 			packageProductDependencies = (
 			);
-			productName = "NudgeTests";
+			productName = NudgeTests;
 			productReference = 28F22CCC2F56440300A0FC59 /* NudgeTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
@@ -162,10 +162,10 @@
 			fileSystemSynchronizedGroups = (
 				28F22CD92F56440300A0FC59 /* NudgeUITests */,
 			);
-			name = "NudgeUITests";
+			name = NudgeUITests;
 			packageProductDependencies = (
 			);
-			productName = "NudgeUITests";
+			productName = NudgeUITests;
 			productReference = 28F22CD62F56440300A0FC59 /* NudgeUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
@@ -403,7 +403,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = "Nudge/Nudge.entitlements";
+				CODE_SIGN_ENTITLEMENTS = Nudge/Nudge.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
@@ -414,7 +414,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "Nudge/Info.plist";
+				INFOPLIST_FILE = Nudge/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Nudge;
 				INFOPLIST_KEY_CFBundleName = Nudge;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -441,7 +441,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_ENTITLEMENTS = "Nudge/Nudge.entitlements";
+				CODE_SIGN_ENTITLEMENTS = Nudge/Nudge.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
@@ -452,7 +452,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "Nudge/Info.plist";
+				INFOPLIST_FILE = Nudge/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Nudge;
 				INFOPLIST_KEY_CFBundleName = Nudge;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -484,7 +484,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.2;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.samyak.nudgeTests";
+				PRODUCT_BUNDLE_IDENTIFIER = com.samyak.nudgeTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -505,7 +505,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.2;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.samyak.nudgeTests";
+				PRODUCT_BUNDLE_IDENTIFIER = com.samyak.nudgeTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -524,14 +524,14 @@
 				DEVELOPMENT_TEAM = DS3CST84H5;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.samyak.nudgeUITests";
+				PRODUCT_BUNDLE_IDENTIFIER = com.samyak.nudgeUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_TARGET_NAME = "Nudge";
+				TEST_TARGET_NAME = Nudge;
 			};
 			name = Debug;
 		};
@@ -543,14 +543,14 @@
 				DEVELOPMENT_TEAM = DS3CST84H5;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.samyak.nudgeUITests";
+				PRODUCT_BUNDLE_IDENTIFIER = com.samyak.nudgeUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_TARGET_NAME = "Nudge";
+				TEST_TARGET_NAME = Nudge;
 			};
 			name = Release;
 		};
