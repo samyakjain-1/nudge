@@ -212,6 +212,7 @@ nonisolated struct MathExpression {
     private indirect enum Node {
         case number(Double)
         case variable
+        case secondVariable
         case negated(Node)
         case operation(Character, Node, Node)
         case function(String, Node)
@@ -233,24 +234,26 @@ nonisolated struct MathExpression {
     ]
 
     /// Longer names first, so "asin" is not read as "a" followed by "sin".
-    private static let knownNames = (Array(functions.keys) + ["pi", "e", "x"]).sorted { $0.count > $1.count }
+    private static let knownNames = (Array(functions.keys) + ["pi", "e", "x", "y"]).sorted { $0.count > $1.count }
 
     private static let maximumLength = 80
 
     private let root: Node
     private let usesVariable: Bool
 
-    init?(_ text: String) {
-        guard let tokens = Self.tokens(in: text), !tokens.isEmpty else { return nil }
+    /// - Parameter allowsSecondVariable: Also reads y, for a surface over x and y.
+    init?(_ text: String, allowsSecondVariable: Bool = false) {
+        guard let tokens = Self.tokens(in: text), !tokens.isEmpty,
+              allowsSecondVariable || !tokens.contains(.name("y")) else { return nil }
         var parser = Parser(tokens: tokens)
         guard let root = parser.sum(), parser.isAtEnd else { return nil }
         self.root = root
-        usesVariable = tokens.contains(.name("x"))
+        usesVariable = tokens.contains(.name("x")) || tokens.contains(.name("y"))
     }
 
-    /// The value of a function of x. Not finite where it is undefined.
-    func value(at x: Double) -> Double {
-        Self.evaluate(root, x: x)
+    /// The value of a function of x, or of x and y. Not finite where it is undefined.
+    func value(at x: Double, y: Double = 0) -> Double {
+        Self.evaluate(root, x: x, y: y)
     }
 
     /// The value of an expression without x in it, such as "2pi".
@@ -260,15 +263,16 @@ nonisolated struct MathExpression {
         return result.isFinite ? result : nil
     }
 
-    private static func evaluate(_ node: Node, x: Double) -> Double {
+    private static func evaluate(_ node: Node, x: Double, y: Double) -> Double {
         switch node {
         case .number(let number): return number
         case .variable: return x
-        case .negated(let inner): return -evaluate(inner, x: x)
-        case .function(let name, let argument): return functions[name]?(evaluate(argument, x: x)) ?? .nan
+        case .secondVariable: return y
+        case .negated(let inner): return -evaluate(inner, x: x, y: y)
+        case .function(let name, let argument): return functions[name]?(evaluate(argument, x: x, y: y)) ?? .nan
         case .operation(let symbol, let left, let right):
-            let leftValue = evaluate(left, x: x)
-            let rightValue = evaluate(right, x: x)
+            let leftValue = evaluate(left, x: x, y: y)
+            let rightValue = evaluate(right, x: x, y: y)
             switch symbol {
             case "+": return leftValue + rightValue
             case "-": return leftValue - rightValue
@@ -399,6 +403,8 @@ nonisolated struct MathExpression {
                 return .number(number)
             case .name("x"):
                 return .variable
+            case .name("y"):
+                return .secondVariable
             case .name("pi"):
                 return .number(.pi)
             case .name("e"):

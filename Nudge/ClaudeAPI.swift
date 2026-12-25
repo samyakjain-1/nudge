@@ -257,4 +257,86 @@ class ClaudeAPI {
         return (text: accumulatedResponseText, duration: duration)
     }
 
+    /// A streamed request with words only, for a job given to a model of its
+    /// own. Returns the text and why the reply ended.
+    func writeStreaming(
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        allowsFallbackModel: Bool = true,
+        onTextChunk: @MainActor @Sendable (String) -> Void
+    ) async throws -> (text: String, stopReason: String?) {
+        var request = try makeAPIRequest()
+        var body: [String: Any] = [
+            "model": model,
+            // A large model runs to about 5,000 tokens. Only a ceiling.
+            "max_tokens": 10_000,
+            "stream": true,
+            "system": systemPrompt,
+            "messages": [["role": "user", "content": userPrompt]],
+            // Nearly as good as higher settings at this, and quicker and cheaper
+            "output_config": ["effort": "low"]
+        ]
+        if allowsFallbackModel {
+            // Should a safety filter wrongly decline, another model answers
+            body["fallbacks"] = "default"
+            request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (byteStream, response) = try await session.bytes(for: request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
+
+        guard (200...299).contains(statusCode) else {
+            var errorBodyChunks: [String] = []
+            for try await line in byteStream.lines {
+                errorBodyChunks.append(line)
+            }
+            let errorBody = errorBodyChunks.joined(separator: "\n")
+            // The fallback is an extra that must not be able to stop the request
+            if allowsFallbackModel, statusCode == 400, errorBody.localizedCaseInsensitiveContains("fallback") {
+                NudgeLog.record("fallback model rejected by the API, asking without it")
+                return try await writeStreaming(
+                    model: model,
+                    systemPrompt: systemPrompt,
+                    userPrompt: userPrompt,
+                    allowsFallbackModel: false,
+                    onTextChunk: onTextChunk
+                )
+            }
+            throw NSError(
+                domain: "ClaudeAPI",
+                code: statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "API Error (\(statusCode)): \(errorBody)"]
+            )
+        }
+
+        var accumulatedText = ""
+        var stopReason: String?
+        for try await line in byteStream.lines {
+            guard line.hasPrefix("data: "),
+                  let jsonData = String(line.dropFirst(6)).data(using: .utf8),
+                  let event = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else { continue }
+
+            // The API can give up partway through, for example when overloaded
+            if event["type"] as? String == "error" {
+                throw NSError(
+                    domain: "ClaudeAPI",
+                    code: statusCode,
+                    userInfo: [NSLocalizedDescriptionKey: "The reply was cut off by an API error: \(event["error"] ?? "unknown")"]
+                )
+            }
+            guard let delta = event["delta"] as? [String: Any] else { continue }
+
+            if delta["type"] as? String == "text_delta", let textChunk = delta["text"] as? String {
+                accumulatedText += textChunk
+                let textSoFar = accumulatedText
+                await onTextChunk(textSoFar)
+            } else if let reason = delta["stop_reason"] as? String {
+                stopReason = reason
+            }
+        }
+        return (text: accumulatedText, stopReason: stopReason)
+    }
+
 }

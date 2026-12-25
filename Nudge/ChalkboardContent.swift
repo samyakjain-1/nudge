@@ -179,7 +179,7 @@ nonisolated struct ChalkboardContent: Equatable {
     }
 
     /// "x1,y1 x2,y2", optionally followed by "screen2".
-    private static func keptArea(from text: String) -> KeptArea? {
+    static func keptArea(from text: String) -> KeptArea? {
         var words = text.lowercased().split(separator: " ")
         var screenNumber: Int?
         if let lastWord = words.last, lastWord.hasPrefix("screen"), let number = Int(lastWord.dropFirst(6)) {
@@ -201,7 +201,7 @@ nonisolated struct ChalkboardContent: Equatable {
     }
 
     /// The rest of a line that starts with "key:", or nil for any other line.
-    private static func value(of key: String, in line: String) -> String? {
+    static func value(of key: String, in line: String) -> String? {
         guard line.lowercased().hasPrefix(key + ":") else { return nil }
         return String(line.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces)
     }

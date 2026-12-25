@@ -14,6 +14,9 @@ nonisolated struct SavedChat: Identifiable, Equatable, Codable {
     var exchanges: [ConversationExchange] = []
     /// The chalkboards that belong to this chat, as Claude wrote them.
     var boardBlocks: [String] = []
+    /// The 3D models that belong to this chat. Optional so that chats saved
+    /// before there were models can still be read.
+    var modelTexts: [String]?
 
     /// The first thing the user said, on one line.
     var title: String {

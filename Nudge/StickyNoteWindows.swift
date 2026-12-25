@@ -22,8 +22,9 @@ final class StickyNoteWindowManager {
     private let fontSize: CGFloat = 20
     private var noteNumber = 0
 
-    /// Adds notes beside the frames they are about, given in AppKit screen coordinates.
-    func show(_ notes: [(words: String, targetFrame: CGRect?)], on screen: NSScreen) {
+    /// Adds notes beside the frames they are about, given in AppKit screen coordinates,
+    /// keeping off the frames of other windows of Nudge's.
+    func show(_ notes: [(words: String, targetFrame: CGRect?)], on screen: NSScreen, avoiding otherFrames: [CGRect] = []) {
         // The oldest make way when there are too many
         while !panels.isEmpty && panels.count + notes.count > maximumNoteCount {
             close(panels[0])
@@ -34,7 +35,7 @@ final class StickyNoteWindowManager {
             noteSizes: paperSizes,
             targetFrames: notes.map(\.targetFrame),
             within: screen.visibleFrame.insetBy(dx: windowMargin, dy: windowMargin),
-            avoiding: panels.map { $0.frame.insetBy(dx: windowMargin, dy: windowMargin) }
+            avoiding: panels.map { $0.frame.insetBy(dx: windowMargin, dy: windowMargin) } + otherFrames
         )
 
         let paperColors = [DS.Colors.noteYellow, DS.Colors.notePink, DS.Colors.noteBlue, DS.Colors.noteGreen]

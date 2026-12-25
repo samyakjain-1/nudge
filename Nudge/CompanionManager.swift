@@ -94,6 +94,7 @@ final class CompanionManager: ObservableObject {
 
     /// Boards of the current chat that have not been put up since the app started.
     private var boardBlocksWaitingToBeShown: [String] = []
+    private var modelTextsWaitingToBeShown: [String] = []
     private let savedChatStore: SavedChatStore
 
     /// The message waiting for Claude's reply, typed or spoken.
@@ -206,6 +207,7 @@ final class CompanionManager: ObservableObject {
 
     let chalkboardWindowManager = ChalkboardWindowManager()
     let stickyNoteWindowManager = StickyNoteWindowManager()
+    let model3DWindowManager = Model3DWindowManager()
     private var screenDrawingShownDate = Date.distantPast
     private var screenDrawingDismissalMonitor: Any?
     private var boardClickMonitor: Any?
@@ -280,12 +282,25 @@ final class CompanionManager: ObservableObject {
         chalkboardWindowManager.onBoardClosedByUser = { [weak self] in
             self?.saveCurrentChat()
         }
+        model3DWindowManager.onModelsChanged = { [weak self] in
+            self?.saveCurrentChat()
+        }
+        model3DWindowManager.writeParts = { [weak self] userPrompt, onTextChunk in
+            guard let self else { throw CancellationError() }
+            return try await self.claudeAPI.writeStreaming(
+                model: Model3DBuilder.claudeModel,
+                systemPrompt: Model3DBuilder.systemPrompt,
+                userPrompt: userPrompt,
+                onTextChunk: onTextChunk
+            )
+        }
         savedChats = savedChatStore.loadChats()
         if let latestChat = savedChats.first {
             // Its boards wait until the chat is opened, so they don't cover the
             // screen as soon as the app starts
             currentChat = latestChat
             boardBlocksWaitingToBeShown = latestChat.boardBlocks
+            modelTextsWaitingToBeShown = latestChat.modelTexts ?? []
         }
     }
 
@@ -434,6 +449,7 @@ final class CompanionManager: ObservableObject {
         cancelResponseInProgress()
         chalkboardWindowManager.closeAll()
         stickyNoteWindowManager.closeAll()
+        model3DWindowManager.closeAll()
         currentResponseTask = nil
         shortcutTransitionCancellable?.cancel()
         escapeKeyCancellable?.cancel()
@@ -812,7 +828,24 @@ final class CompanionManager: ObservableObject {
     - without coordinates, the note goes in a corner. use that for anything not about a spot on their screen.
     - keep each note to a dozen words at most, and use six notes at most.
     - new notes are added to the ones already up. a line saying only clear removes the old ones, either before new notes or by itself.
-    - use only one kind of block in a reply: draw, board or notes.
+    - use only one kind of block in a reply: draw, board, model or notes.
+
+    3d models:
+    you can also put up a 3d model in its own window, which they turn by dragging and click to pick out parts. use it when they ask for a 3d model or to see something in 3d, or when the shape or how the parts fit together is the point, like an organ, a molecule, an engine or a piece of furniture. flat diagrams, charts and graphs of y against x stay on the board.
+
+    [MODEL]
+    keep: x1,y1 x2,y2
+    title: a short name
+    build: what to model, in one to three sentences
+    [/MODEL]
+
+    - you don't make the shapes. another model builds it from your build line alone and can't see their screen, so put everything it needs there: what the thing is, which parts to show and name, and any size, color or detail they mentioned or that you can see on screen.
+    - it takes a few seconds and appears part by part. say in a few words that you're building it and what to look for. don't say it is done, and never read the block aloud.
+    - to change a model that is up, send the same title with a build line that says only what to change. if it has been closed since, describe the whole thing again.
+    - for the surface of a math function of x and y, leave out the build line and give the formula, which is drawn at once, like this: surface: sin(x) * cos(y) from -3 to 3
+    - to take one down, a line that says close: and its exact title, or close: all.
+    - keep works as it does for the board. three models fit at most. for two, write two blocks.
+    - models that are up are in the screenshots, and the middles of their parts are listed at the very end. to show them a part, point at it there.
 
     walkthroughs:
     you can guide them through something in the apps on their screen one step at a time. each step's spot is circled, and when they click it you are sent a new screenshot by yourself, so you can give the next step. start one when they ask to be walked through, guided through or taken step by step through something that takes more than one click. for any other question, answer as usual. if what they want can't be seen on the screen yet, the first step is getting there.
@@ -846,6 +879,7 @@ final class CompanionManager: ObservableObject {
         leaveCurrentChat()
         currentChat = SavedChat()
         boardBlocksWaitingToBeShown = []
+        modelTextsWaitingToBeShown = []
         NudgeLog.record("new chat, \(savedChats.count) saved")
     }
 
@@ -856,8 +890,10 @@ final class CompanionManager: ObservableObject {
             leaveCurrentChat()
             currentChat = savedChat
             boardBlocksWaitingToBeShown = savedChat.boardBlocks
+            modelTextsWaitingToBeShown = savedChat.modelTexts ?? []
         }
         showWaitingBoards()
+        showWaitingModels()
         NudgeLog.record("opened a chat with \(currentChat.exchanges.count) exchange(s), \(currentChat.boardBlocks.count) board(s)")
     }
 
@@ -875,8 +911,8 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    /// Stops what the current chat is doing and takes its boards down, so that a
-    /// late reply can't end up in the next chat.
+    /// Stops what the current chat is doing and takes its boards and models down,
+    /// so that a late reply can't end up in the next chat.
     private func leaveCurrentChat() {
         stopWalkthrough()
         cancelResponseInProgress()
@@ -888,6 +924,19 @@ final class CompanionManager: ObservableObject {
             voiceState = .idle
         }
         chalkboardWindowManager.closeAll()
+        model3DWindowManager.closeAll()
+    }
+
+    private func showWaitingModels() {
+        let mouseLocation = NSEvent.mouseLocation
+        guard !modelTextsWaitingToBeShown.isEmpty,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) ?? NSScreen.main else { return }
+        let waitingTexts = modelTextsWaitingToBeShown
+        modelTextsWaitingToBeShown = []
+        for savedText in waitingTexts {
+            model3DWindowManager.restore(savedText: savedText, on: screen, otherFrames: chalkboardWindowManager.panels.map(\.frame))
+        }
+        saveCurrentChat()
     }
 
     private func showWaitingBoards() {
@@ -916,6 +965,15 @@ final class CompanionManager: ObservableObject {
         }
         currentChat.boardBlocks = boardBlocksWaitingToBeShown
             + openBoardContents.map { $0.writtenLines.joined(separator: "\n") }
+
+        // A model that is up replaces the saved one of the same name
+        let openModelTexts = model3DWindowManager.savedTexts
+        let openModelTitles = openModelTexts.compactMap { Model3DWindowManager.title(ofSavedText: $0)?.lowercased() }
+        modelTextsWaitingToBeShown.removeAll { waitingText in
+            guard let title = Model3DWindowManager.title(ofSavedText: waitingText) else { return true }
+            return openModelTitles.contains(title.lowercased())
+        }
+        currentChat.modelTexts = modelTextsWaitingToBeShown + openModelTexts
 
         savedChats.removeAll { $0.id == currentChat.id }
         savedChats.append(currentChat)
@@ -1027,16 +1085,18 @@ final class CompanionManager: ObservableObject {
                 // Capture all connected screens so the AI has full context
                 let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG(
                     visibleOwnWindows: chalkboardWindowManager.panels + stickyNoteWindowManager.panels
+                        + model3DWindowManager.panels
                 )
 
                 guard !Task.isCancelled else { return }
                 NudgeLog.record("captured \(screenCaptures.count) screen(s), sending to Claude")
 
-                // Controls underneath a board are not there as far as the user can see
+                // Controls underneath a board or a model are not there as far as the user can see
                 let frontWindowControls = await controlsTask.value.filter { control in
                     let mainScreenHeight = NSScreen.screens.first?.frame.maxY ?? 0
                     let controlCenter = CGPoint(x: control.frame.midX, y: mainScreenHeight - control.frame.midY)
                     return chalkboardWindowManager.boardFrames(containingAnyOf: [controlCenter]).isEmpty
+                        && model3DWindowManager.frames(containingAnyOf: [controlCenter]).isEmpty
                 }
                 let mainScreenHeight = NSScreen.screens.first?.frame.maxY ?? 0
                 var isControlListIncluded = false
@@ -1069,6 +1129,9 @@ final class CompanionManager: ObservableObject {
                 }
                 // The user may have closed some boards since they were put up
                 systemPrompt += "\n\n" + chalkboardWindowManager.descriptionForClaude(in: screenCaptures)
+                if let modelDescription = model3DWindowManager.descriptionForClaude(in: screenCaptures) {
+                    systemPrompt += "\n\n" + modelDescription
+                }
                 systemPrompt += Self.webSearchPromptAddition(today: Date())
                 if let walkthrough {
                     systemPrompt += "\n\n" + walkthrough.descriptionForClaude(isAfterClick: isAfterWalkthroughClick)
@@ -1116,6 +1179,7 @@ final class CompanionManager: ObservableObject {
                 NudgeLog.record("reply: \(spokenText.count) characters, point \(parseResult.coordinate != nil), "
                     + "screen marks \(drawingReply.marks.count), boards \(drawingReply.chalkboardContents.count), "
                     + "boards to close \(drawingReply.chalkboardTitlesToClose.count), "
+                    + "3D model blocks \(drawingReply.modelRequests.count), "
                     + "notes \(drawingReply.stickyNotes?.notes.count ?? 0)")
 
                 // Handle element pointing if Claude returned coordinates.
@@ -1195,6 +1259,9 @@ final class CompanionManager: ObservableObject {
                         closing: drawingReply.chalkboardTitlesToClose,
                         screenCaptures: screenCaptures
                     )
+                }
+                if !drawingReply.modelRequests.isEmpty {
+                    showModels(drawingReply.modelRequests, screenCaptures: screenCaptures)
                 }
                 if let walkthroughReply = drawingReply.walkthroughReply {
                     showWalkthrough(
@@ -1500,8 +1567,36 @@ final class CompanionManager: ObservableObject {
             closing: titlesToClose,
             on: screen,
             penColor: selectedCursorColor.color,
-            keptAreas: keptAreas
+            keptAreas: keptAreas + model3DWindowManager.panels.map(\.frame)
         )
+        saveCurrentChat()
+    }
+
+    private func showModels(_ requests: [Model3DRequest], screenCaptures: [CompanionScreenCapture]) {
+        let mouseLocation = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) ?? NSScreen.main else {
+            return
+        }
+        let keptAreas: [CGRect] = requests.flatMap(\.keptAreas).compactMap { keptArea in
+            guard let capture = Self.screenCapture(numbered: keptArea.screenNumber, in: screenCaptures) else { return nil }
+            return ChalkboardPlacer.screenRect(
+                forScreenshotBox: keptArea.box,
+                displayFrame: capture.displayFrame,
+                screenshotWidthInPixels: capture.screenshotWidthInPixels,
+                screenshotHeightInPixels: capture.screenshotHeightInPixels
+            )
+        }
+        let boardFrames = chalkboardWindowManager.panels.map(\.frame)
+        // A model of this chat that is not up yet is put back first, so that a
+        // change to it starts from what it was
+        let requestedTitles = requests.filter(\.asksForModel).compactMap { $0.title?.lowercased() }
+        modelTextsWaitingToBeShown.removeAll { savedText in
+            guard let title = Model3DWindowManager.title(ofSavedText: savedText)?.lowercased(),
+                  requestedTitles.contains(title) else { return false }
+            model3DWindowManager.restore(savedText: savedText, on: screen, otherFrames: boardFrames)
+            return true
+        }
+        model3DWindowManager.show(requests, on: screen, keptAreas: keptAreas, otherFrames: boardFrames)
         saveCurrentChat()
     }
 
@@ -1532,7 +1627,7 @@ final class CompanionManager: ObservableObject {
             )
         }
         NudgeLog.record("showing \(notes.count) sticky note(s)")
-        stickyNoteWindowManager.show(notes, on: screen)
+        stickyNoteWindowManager.show(notes, on: screen, avoiding: model3DWindowManager.panels.map(\.frame))
     }
 
     private func showScreenDrawing(_ marks: [ScreenDrawingMark], on screenCapture: CompanionScreenCapture) {
@@ -1573,7 +1668,9 @@ final class CompanionManager: ObservableObject {
                 y: displayFrame.maxY - (mark.start.y + mark.end.y) / 2
             )
         }
-        drawing.undimmedBoardFrames = chalkboardWindowManager.boardFrames(containingAnyOf: markCenters).map { boardFrame in
+        let markedWindowFrames = chalkboardWindowManager.boardFrames(containingAnyOf: markCenters)
+            + model3DWindowManager.frames(containingAnyOf: markCenters)
+        drawing.undimmedBoardFrames = markedWindowFrames.map { boardFrame in
             CGRect(
                 x: boardFrame.minX - displayFrame.minX,
                 y: displayFrame.maxY - boardFrame.maxY,
@@ -1627,13 +1724,14 @@ final class CompanionManager: ObservableObject {
             }
         }
 
-        // Dragging or closing a board leaves marks on it in the wrong place too
+        // Dragging or closing a board, or turning a model, leaves marks on it in
+        // the wrong place too
         if let boardClickMonitor {
             NSEvent.removeMonitor(boardClickMonitor)
         }
         boardClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             MainActor.assumeIsolated {
-                if let self, self.chalkboardWindowManager.panels.contains(where: { $0 === event.window }) {
+                if let self, (self.chalkboardWindowManager.panels + self.model3DWindowManager.panels).contains(where: { $0 === event.window }) {
                     self.clearScreenDrawing()
                 }
             }

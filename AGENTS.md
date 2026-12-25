@@ -54,6 +54,8 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 
 **Saved Chats**: Every conversation is kept as one JSON file in `~/Library/Application Support/Nudge/Chats` (`SavedChatStore`), written after each exchange and whenever its boards change; screenshots are never saved. `CompanionManager.currentChat` is the chat in progress and only its last 10 exchanges go to Claude. The Chat tab starts a new chat, lists past ones and deletes them. Leaving a chat stops its reply and takes its boards down; opening one puts its boards back up. Launching continues the latest chat, but its boards wait until it is opened from the list. Sticky notes don't belong to a chat.
 
+**3D Models**: A reply can instead end with `[MODEL]` blocks that say what to build (`title`, `build`, `keep`, `close`). The model that talks makes no shapes: `Model3DWindowManager` sends the build line to Claude Sonnet 5.6 (`Model3DBuilder`, effort `low`, server-side fallback, asked once without it if the API rejects it), which streams back one shape per line (`Model3DContent` parses them, lines it can't read are skipped). Each part is added to a SceneKit scene as its line arrives. `Model3DGeometry` makes the shapes with rounded edges, and draws `surface:` formulas of x and y itself, with `FunctionPlot`'s parser and no second request. A change sends the current part lines back with the instruction, and the old model stays up until the first new part arrives. Models open in floating panels, three at most, placed like chalkboards; dragging the title bar moves one, dragging the model turns it, and clicking a part highlights it. The system prompt then lists the models that are up, where each part's middle is in screenshot pixels and which part was clicked, so "what is this?" works. Part lines are saved with the chat (`SavedChat.modelTexts`, optional so older chats still load).
+
 **Sticky Notes**: A `[NOTES]…[/NOTES]` block puts up paper notes, one small floating panel each (shared helpers in `FloatingWindowSupport`). Claude decides when to use them, for things the user will need again after the reply (shortcuts, steps, values, deadlines); the user is not asked. Claude gives the box a note is about; `StickyNotePlacement` puts the note beside it without covering it or other notes, or in a corner when there is no box. Notes stay until closed (close button, or Esc after clicking one), add to those already up unless the block says `clear`, and are capped at eight.
 
 **Walkthroughs**: When the user asks to be guided through something, Claude ends each reply with a `[STEP]` block: one step, with the box to click (`click`), or `done`. The app circles the box, and a click inside it (global mouse monitor, 8 points of tolerance) waits until the front window's controls read the same twice (4s at most), then sends a new screenshot by itself as "I clicked it."; `Walkthrough.descriptionForClaude` tells Claude which step that was. The same title again means the step is not done. Steps without a `click` line (typing, anything hard to undo) wait for Next. Clicks stop moving on after 15 requests in a row or 3 clicks that did not finish a step, until the user presses Next or speaks. During a walkthrough the closed notch shows the step number, Next and Stop, and hovering doesn't open the panel (clicking does); Home shows the step's title. Esc, Stop, saying "stop" or leaving the chat ends it. A click elsewhere or a scroll clears the circle but not the step. The log gets step numbers only.
@@ -71,14 +73,14 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 | File | Lines | Purpose |
 |------|-------|---------|
 | `NudgeApp.swift` | ~76 | App entry point. Uses `@NSApplicationDelegateAdaptor` with `CompanionAppDelegate` which creates `NotchPanelManager` and starts `CompanionManager`. No main window — the app lives entirely at the notch. |
-| `CompanionManager.swift` | ~1851 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, ElevenLabs TTS, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
+| `CompanionManager.swift` | ~1956 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, ElevenLabs TTS, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
 | `FunctionPlot.swift` | ~422 | Reads a `plot:` line, evaluates the function and cuts its curve into the pieces that fit on a graph. |
 | `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
 | `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
 | `NotchPanelManager.swift` | ~797 | Notch tab + dropdown NSPanel lifecycle. Positions the tab at the notch, manages the floating companion panel (show/hide/position), installs click-outside-to-dismiss monitor. |
 | `CompanionPanelView.swift` | ~1057 | SwiftUI panel content for the notch dropdown: header, tab bar, Home (status or setup: speech model progress, permissions, API keys) and Settings tiles. Uses the `DS` design system. |
 | `CompanionPanelChatView.swift` | ~170 | The Chat tab: conversation (spoken and typed), message field, New chat and the button for past chats. |
-| `SavedChats.swift` | ~66 | A saved chat and the files chats are kept in. |
+| `SavedChats.swift` | ~69 | A saved chat and the files chats are kept in. |
 | `SavedChatListView.swift` | ~154 | The list of past chats and the Chat tab's header buttons. |
 | `NudgeVoiceOption.swift` | ~29 | The ElevenLabs voices the Voice tile switches between. |
 | `NotchPanelExpansion.swift` | ~108 | Layout values and the animatable outline that make the panel grow out of the notch, and the widened notch's Listening/Thinking state. |
@@ -89,7 +91,7 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 | `DockPreviewSystem.swift` | ~224 | Which Dock icon is under the pointer, pictures of that app's windows, and bringing one forward. |
 | `DockPreviewView.swift` | ~181 | The preview cards and where the panel goes for a Dock at the bottom or a side. |
 | `NudgeLog.swift` | ~184 | The log file, crash and exception recording, and the main thread freeze watchdog. |
-| `ScreenDrawing.swift` | ~163 | The marker drawing's marks and the parser for the `[DRAW]` block at the end of a reply. |
+| `ScreenDrawing.swift` | ~176 | The marker drawing's marks and the parser for the `[DRAW]` block at the end of a reply. |
 | `PenAnimation.swift` | ~198 | The timing that makes the pointer trace each stroke, and the pointer it draws with. |
 | `ScreenDrawingView.swift` | ~298 | Draws the marks as hand-drawn strokes and handwriting over a dimmed screen. |
 | `ChalkboardContent.swift` | ~254 | What goes on the chalkboard and the parser for the `[BOARD]` block. |
@@ -100,6 +102,11 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 | `Walkthrough.swift` | ~180 | The `[STEP]` block parser, the walkthrough under way and when a click moves it on. |
 | `StickyNoteContent.swift` | ~163 | The `[NOTES]` block parser and where each note goes. |
 | `StickyNoteWindows.swift` | ~144 | Sticky note panels and their SwiftUI view. |
+| `Model3DContent.swift` | ~253 | The `[MODEL]` block parser and the one-line-per-shape format of a model's parts. |
+| `Model3DGeometry.swift` | ~485 | Turns a part into SceneKit geometry: rounded shapes, tubes, outlines, gears, springs and math surfaces. |
+| `Model3DView.swift` | ~290 | The lit scene, camera and highlighting, and the window's SwiftUI view. |
+| `Model3DWindow.swift` | ~290 | The 3D model panels: opening, building part by part, changing, closing and what Claude is told about them. |
+| `Model3DBuilder.swift` | ~51 | The model and instructions that write a 3D model's parts. |
 | `CompanionScreenCaptureUtility.swift` | ~136 | Multi-monitor screenshot capture using ScreenCaptureKit. Returns labeled image data for each connected display. |
 | `BuddyDictationManager.swift` | ~765 | Push-to-talk voice pipeline. Handles microphone capture via `AVAudioEngine`, provider-aware permission checks, keyboard dictation sessions, transcript finalization, shortcut parsing, contextual keyterms, and live audio-level reporting for waveform feedback. |
 | `BuddyTranscriptionProvider.swift` | ~67 | Protocol surface and provider factory for voice transcription backends. Resolves provider based on `VoiceTranscriptionProvider` in Info.plist — on-device Cohere Nano (default), OpenAI, or Apple Speech. |
@@ -110,7 +117,7 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 | `AppleSpeechTranscriptionProvider.swift` | ~147 | Local fallback transcription provider backed by Apple's Speech framework. |
 | `BuddyAudioConversionSupport.swift` | ~108 | Audio conversion helpers. Converts live mic buffers to PCM16 mono audio and builds WAV payloads for upload-based providers. |
 | `GlobalPushToTalkShortcutMonitor.swift` | ~139 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions. |
-| `ClaudeAPI.swift` | ~260 | Claude vision API client with streaming (SSE). TLS warmup optimization, image MIME detection, conversation history support. |
+| `ClaudeAPI.swift` | ~365 | Claude vision API client with streaming (SSE), and the words-only request that builds 3D models. TLS warmup optimization, image MIME detection, conversation history support. |
 | `ElevenLabsTTSClient.swift` | ~86 | ElevenLabs TTS client. Sends text to the ElevenLabs API, plays back audio via `AVAudioPlayer`. Exposes `isPlaying` for transient cursor scheduling. |
 | `DesignSystem.swift` | ~178 | Design system tokens — colors, corner radii and the pointer cursor. All UI references `DS.Colors`, `DS.CornerRadius`, etc. |
 | `WindowPositionManager.swift` | ~150 | Checks and requests the Screen Recording and Accessibility permissions. |
