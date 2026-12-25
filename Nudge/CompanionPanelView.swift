@@ -340,8 +340,8 @@ struct CompanionPanelView: View {
         VStack(alignment: .leading, spacing: 8) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
                 settingsTile(title: "Model", value: selectedModelName, iconName: "cpu", chipColor: DS.Colors.panelModelChip) {
-                    let isSonnetSelected = companionManager.selectedModel == "claude-sonnet-4-6"
-                    companionManager.setSelectedModel(isSonnetSelected ? "claude-opus-4-6" : "claude-sonnet-4-6")
+                    let isSonnetSelected = companionManager.selectedModel == "claude-sonnet-5-5"
+                    companionManager.setSelectedModel(isSonnetSelected ? "claude-opus-4-6" : "claude-sonnet-5-5")
                 }
 
                 settingsTile(

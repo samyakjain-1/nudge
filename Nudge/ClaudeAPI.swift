@@ -14,7 +14,7 @@ class ClaudeAPI {
     var model: String
     private let session: URLSession
 
-    init(model: String = "claude-sonnet-4-6") {
+    init(model: String = "claude-sonnet-5-5") {
         self.model = model
 
         // Use .default instead of .ephemeral so TLS session tickets are cached.
@@ -154,11 +154,22 @@ class ClaudeAPI {
             "model": model,
             // Room for a drawing after the answer. This is only a ceiling: a
             // short reply costs the same as with a lower one.
-            "max_tokens": 4096,
+            // Sonnet 5.5 counts the same text as more tokens than 4.6 did.
+            "max_tokens": 5500,
             "stream": true,
             "system": systemPrompt,
             "messages": messages
         ]
+        if model == "claude-sonnet-5-5" {
+            // Turns thinking off so the reply starts sooner. Only Sonnet 5.5
+            // accepts this, so it is never sent with Opus.
+            body["thinking"] = ["type": "between_tools"]
+            body["output_config"] = ["effort": "high"]
+            // If a safety check declines the request, the API retries it on
+            // another model where it can.
+            body["fallbacks"] = "default"
+            request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+        }
         if allowsWebSearch {
             // Anthropic runs the searches inside this same request. The basic
             // version, because result filtering adds a code step and more wait.
@@ -234,6 +245,18 @@ class ClaudeAPI {
                 // The query is left out of the log, since it says what was asked
                 NudgeLog.record("searching the web")
                 needsSpaceAfterSearch = !accumulatedResponseText.isEmpty
+            }
+
+            // A declined request still succeeds, possibly with no text at all
+            if eventType == "message_delta",
+               let delta = eventPayload["delta"] as? [String: Any],
+               delta["stop_reason"] as? String == "refusal",
+               accumulatedResponseText.isEmpty {
+                throw NSError(
+                    domain: "ClaudeAPI",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Claude declined to answer that."]
+                )
             }
 
             // We care about content_block_delta events that contain text chunks

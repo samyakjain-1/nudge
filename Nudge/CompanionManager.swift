@@ -179,7 +179,14 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var isOverlayVisible: Bool = false
 
     /// The Claude model used for voice responses. Persisted to UserDefaults.
-    @Published var selectedModel: String = UserDefaults.standard.string(forKey: "selectedClaudeModel") ?? "claude-sonnet-4-6"
+    @Published var selectedModel: String = {
+        let savedModel = UserDefaults.standard.string(forKey: "selectedClaudeModel")
+        // A choice of Sonnet saved by an earlier version moves to the current Sonnet
+        if savedModel == nil || savedModel == "claude-sonnet-4-6" {
+            return "claude-sonnet-5-5"
+        }
+        return savedModel!
+    }()
 
     func setSelectedModel(_ model: String) {
         selectedModel = model
