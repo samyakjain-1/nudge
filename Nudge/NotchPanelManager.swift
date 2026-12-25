@@ -731,7 +731,7 @@ final class NotchPanelManager: NSObject {
         }
 
         // Stay open if the pointer never arrived (the panel opens by itself on
-        // launch), while permissions or API keys are still missing (that means
+        // launch), while permissions or the API key is still missing (that means
         // trips to System Settings or a browser), while a text field is being
         // typed in, and while a mouse button is held down.
         guard pointerHasVisitedPanel,

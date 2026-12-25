@@ -70,34 +70,45 @@ final class GuidePlayer: ObservableObject {
     private let longestWaitForTarget: TimeInterval = 8
 
     /// - Parameters:
-    ///   - spokenWords: Empty when the reply is not spoken or its timing is unknown.
+    ///   - spokenWords: The words the voice has so far. Empty when the reply is not
+    ///     spoken or its timing is unknown.
+    ///   - isMoreSpeechComing: True while there are words still to be added.
     ///   - playbackTime: The voice's position, or nil when it is not playing.
     ///   - delay: Time for the windows to appear first.
     ///   - pointerStart: Where the pointer is before the first mark.
     func start(
         _ cues: [GuideCue],
-        spokenWords: [SubtitleWord],
+        spokenWords: @escaping @MainActor () -> [SubtitleWord],
+        isMoreSpeechComing: @escaping @MainActor () -> Bool,
         playbackTime: @escaping @MainActor () -> TimeInterval?,
         delay: TimeInterval,
         pointerStart: CGPoint
     ) {
         stop()
-        let spokenTimes = GuideText.spokenTimes(for: cues, in: spokenWords)
 
         playingTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             var cueIndex = 0
             var lastMarkDate = Date.distantPast
             var waitingSince: Date?
+            var spokenTimes: [TimeInterval?] = []
+            var timedWordCount = -1
 
             while cueIndex < cues.count {
                 guard !Task.isCancelled, let self else { return }
                 let cue = cues[cueIndex]
+                // Words arrive a sentence at a time while the reply is spoken
+                let currentWords = spokenWords()
+                if currentWords.count != timedWordCount {
+                    timedWordCount = currentWords.count
+                    spokenTimes = GuideText.spokenTimes(for: cues, in: currentWords)
+                }
                 let playbackPosition = playbackTime()
                 let spokenTime = spokenTimes[cueIndex]
 
                 let isFollowingVoice = playbackPosition != nil && spokenTime != nil
-                let isSaidAlready = isFollowingVoice ? playbackPosition! >= spokenTime! : true
+                let isInASentenceStillToCome = playbackPosition != nil && spokenTime == nil && isMoreSpeechComing()
+                let isSaidAlready = isFollowingVoice ? playbackPosition! >= spokenTime! : !isInASentenceStillToCome
                 let secondsToStay = isFollowingVoice ? self.shortestMarkSeconds : self.unspokenMarkSeconds
 
                 if isSaidAlready && Date().timeIntervalSince(lastMarkDate) >= secondsToStay {

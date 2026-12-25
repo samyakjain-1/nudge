@@ -17,7 +17,7 @@ An AI helper that lives at your Mac's notch. Hold **Control + Option**, ask a qu
 
 ## Setup
 
-You need an Apple silicon Mac on macOS 14.2 or later, Xcode 16 or later, and API keys for [Anthropic](https://console.anthropic.com) and [ElevenLabs](https://elevenlabs.io).
+You need an Apple silicon Mac on macOS 14.2 or later, Xcode 16 or later, and an API key for [Anthropic](https://console.anthropic.com). Nudge's spoken voice needs macOS 15 or later.
 
 1. Open the project:
 
@@ -26,14 +26,14 @@ You need an Apple silicon Mac on macOS 14.2 or later, Xcode 16 or later, and API
    ```
 
 2. Choose the `Nudge` scheme, set your signing team, and press **Cmd + R**.
-3. Hover over the notch to open the panel. Grant the permissions it asks for and add your API keys.
-4. Wait for the speech model to download (about 600 MB, first launch only).
+3. Hover over the notch to open the panel. Grant the permissions it asks for and add your API key.
+4. Wait for the speech model and the voice to download (about 750 MB together, first launch only).
 
 ## Privacy
 
 - Your speech is turned into text on your Mac, so the audio is never uploaded.
-- When you ask something, your question, recent messages, screenshots of your displays, and the names and positions of the front app's controls go to Anthropic. The text of spoken replies goes to ElevenLabs. When a picture is put up, the name being looked up goes to Wikipedia.
-- API keys are stored in your Mac's Keychain. Nudge has no server of its own.
+- When you ask something, your question, recent messages, screenshots of your displays, and the names and positions of the front app's controls go to Anthropic. Replies are spoken on your Mac. When a picture is put up, the name being looked up goes to Wikipedia.
+- Your API key is stored in your Mac's Keychain. Nudge has no server of its own.
 
 ## More
 

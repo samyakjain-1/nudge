@@ -77,8 +77,8 @@ final class CompanionManager: ObservableObject {
         return ClaudeAPI(model: selectedModel)
     }()
 
-    private lazy var elevenLabsTTSClient: ElevenLabsTTSClient = {
-        return ElevenLabsTTSClient()
+    private lazy var voicePlayer: PhononVoicePlayer = {
+        return PhononVoicePlayer()
     }()
 
     /// The chat in progress. It is saved once it has an exchange in it.
@@ -125,13 +125,18 @@ final class CompanionManager: ObservableObject {
         hasAccessibilityPermission && hasScreenRecordingPermission && hasMicrophonePermission && hasScreenContentPermission
     }
 
-    /// True once both API keys are saved in the Keychain.
+    /// True once the Anthropic API key is saved in the Keychain.
     @Published private(set) var hasAllAPIKeys: Bool = CompanionManager.areAllAPIKeysSaved()
 
     /// Progress of the on-device speech model, shown in the panel until ready.
     @Published private(set) var speechModelStatus: SpeechModelStatus = .notLoaded
 
     private var speechModelStatusCancellable: AnyCancellable?
+
+    /// Progress of the on-device voice model, shown in the panel until ready.
+    @Published private(set) var voiceModelStatus: SpeechModelStatus = .notLoaded
+
+    private var voiceModelStatusCancellable: AnyCancellable?
 
     /// True while push-to-talk can't work because the speech model is still
     /// downloading or loading, or failed to. `.notLoaded` doesn't block: it is
@@ -141,6 +146,17 @@ final class CompanionManager: ObservableObject {
         case .downloading, .preparing, .failed:
             return true
         case .notLoaded, .ready:
+            return false
+        }
+    }
+
+    /// True while the voice is still downloading or loading. A voice that failed
+    /// doesn't count: replies can still be read in the chat.
+    var isVoiceModelStillLoading: Bool {
+        switch voiceModelStatus {
+        case .downloading, .preparing:
+            return true
+        case .notLoaded, .ready, .failed:
             return false
         }
     }
@@ -164,6 +180,21 @@ final class CompanionManager: ObservableObject {
         Task {
             try? await CohereNanoSpeechModel.shared.loadIfNeeded()
         }
+    }
+
+    /// Downloads the voice on the first launch and gets it ready to speak.
+    func loadVoiceModel() {
+        Task {
+            try? await PhononVoiceModel.shared.loadIfNeeded()
+        }
+    }
+
+    private func bindVoiceModelStatus() {
+        voiceModelStatusCancellable = PhononVoiceModel.shared.$status
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] newVoiceModelStatus in
+                self?.voiceModelStatus = newVoiceModelStatus
+            }
     }
 
     private func bindSpeechModelStatus() {
@@ -246,13 +277,13 @@ final class CompanionManager: ObservableObject {
         UserDefaults.standard.set(cursorColor.rawValue, forKey: "selectedCursorColor")
     }
 
-    /// The ElevenLabs voice replies are spoken in. Persisted to UserDefaults.
-    @Published private(set) var selectedVoice: NudgeVoiceOption = UserDefaults.standard.string(forKey: "selectedElevenLabsVoice")
-        .flatMap(NudgeVoiceOption.init(rawValue:)) ?? .bella
+    /// The voice replies are spoken in. Persisted to UserDefaults.
+    @Published private(set) var selectedVoice: NudgeVoiceOption = UserDefaults.standard.string(forKey: "selectedPhononVoice")
+        .flatMap(NudgeVoiceOption.init(rawValue:)) ?? .harper
 
     func setSelectedVoice(_ voice: NudgeVoiceOption) {
         selectedVoice = voice
-        UserDefaults.standard.set(voice.rawValue, forKey: "selectedElevenLabsVoice")
+        UserDefaults.standard.set(voice.rawValue, forKey: "selectedPhononVoice")
     }
 
     /// Whether spoken replies are also written along the bottom of the screen.
@@ -262,7 +293,7 @@ final class CompanionManager: ObservableObject {
         areSubtitlesEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "areSubtitlesEnabled")
         if !enabled {
-            elevenLabsTTSClient.hideSubtitles()
+            voicePlayer.hideSubtitles()
         }
     }
 
@@ -323,6 +354,8 @@ final class CompanionManager: ObservableObject {
         bindAudioPowerLevel()
         bindShortcutTransitions()
         bindSpeechModelStatus()
+        bindVoiceModelStatus()
+        loadVoiceModel()
         // Eagerly touch the Claude API so its TLS warmup handshake completes
         // well before the onboarding demo fires right after the welcome message.
         _ = claudeAPI
@@ -407,7 +440,7 @@ final class CompanionManager: ObservableObject {
         guard let musicPlayerDuringReply = onboardingMusicPlayer else { return }
 
         Task {
-            while elevenLabsTTSClient.isPlaying {
+            while voicePlayer.isPlaying {
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
 
@@ -625,9 +658,9 @@ final class CompanionManager: ObservableObject {
         switch transition {
         case .pressed:
             guard !buddyDictationManager.isDictationInProgress else { return }
-            // Without both keys and the speech model there is nothing to answer
-            // with, so show the panel, which says what is missing
-            guard hasAllAPIKeys && !isSpeechModelUnavailable else {
+            // Without the API key, the speech model and the voice there is nothing to
+            // answer with, so show the panel, which says what is missing
+            guard hasAllAPIKeys && !isSpeechModelUnavailable && !isVoiceModelStillLoading else {
                 NotificationCenter.default.post(name: .nudgeShowPanel, object: nil)
                 return
             }
@@ -1097,7 +1130,7 @@ final class CompanionManager: ObservableObject {
     // MARK: - AI Response Pipeline
 
     /// Captures a screenshot, sends it along with the transcript to Claude,
-    /// and, for spoken messages, plays the response aloud via ElevenLabs TTS.
+    /// and, for spoken messages, plays the response aloud with the on-device voice.
     /// The cursor stays in the spinner/processing state until the reply is ready.
     /// Claude's response may include a [POINT:x,y:label] tag which triggers
     /// the buddy to fly to that element on screen.
@@ -1359,7 +1392,7 @@ final class CompanionManager: ObservableObject {
                 NudgeLog.record("ERROR response: \(String(error.localizedDescription.prefix(300)))")
                 // A request replaced by a newer one is not a failure worth reporting
                 if !Task.isCancelled {
-                    chatErrorMessage = "I couldn't get a response. Check your API keys and credits."
+                    chatErrorMessage = "I couldn't get a response. Check your Anthropic key and credits."
                     if shouldSpeakReply {
                         speakResponseErrorFallback()
                     }
@@ -1383,7 +1416,7 @@ final class CompanionManager: ObservableObject {
         transientHideTask?.cancel()
         transientHideTask = Task {
             // Wait for TTS audio to finish playing
-            while elevenLabsTTSClient.isPlaying {
+            while voicePlayer.isPlaying {
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 guard !Task.isCancelled else { return }
             }
@@ -1404,11 +1437,24 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    /// Speaks a hardcoded error message using macOS system TTS when Claude or
-    /// ElevenLabs can't be reached (bad key, no credits, no network). Uses
-    /// NSSpeechSynthesizer so it works even when ElevenLabs is down.
+    /// Says that Claude couldn't be reached (bad key, no credits, no network).
+    /// The voice runs on this Mac, so it works even then.
     private func speakResponseErrorFallback() {
-        let utterance = "I couldn't get a response. Check your API keys and credits."
+        let utterance = "I couldn't get a response. Check your Anthropic key and credits."
+        voiceState = .responding
+        Task {
+            do {
+                try await voicePlayer.speakText(utterance, voice: selectedVoice, subtitleStyle: nil, accentColor: selectedCursorColor.color)
+            } catch is CancellationError {
+                // The user has moved on
+            } catch {
+                speakWithSystemVoice(utterance)
+            }
+        }
+    }
+
+    /// For when Nudge's own voice can't be used.
+    private func speakWithSystemVoice(_ utterance: String) {
         let synthesizer = NSSpeechSynthesizer()
         synthesizer.startSpeaking(utterance)
         voiceState = .responding
@@ -1419,22 +1465,22 @@ final class CompanionManager: ObservableObject {
     /// Speaks a reply, returning once the audio has started.
     private func speakReply(_ spokenText: String) async {
         do {
-            try await elevenLabsTTSClient.speakText(
+            try await voicePlayer.speakText(
                 spokenText,
-                voiceID: selectedVoice.elevenLabsVoiceID,
+                voice: selectedVoice,
                 subtitleStyle: areSubtitlesEnabled ? selectedSubtitleStyle : nil,
                 accentColor: selectedCursorColor.color
             )
-            // speakText returns after player.play() — audio is now playing
+            // speakText returns once the first sentence is playing
             NudgeLog.record("speech started")
             voiceState = .responding
             fadeOutOnboardingMusicAfterSpokenReply()
         } catch {
             // Being interrupted by the user is not an error
-            guard !Task.isCancelled else { return }
-            print("⚠️ ElevenLabs TTS error: \(error)")
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            print("⚠️ Voice error: \(error)")
             NudgeLog.record("ERROR speech: \(String(error.localizedDescription.prefix(300)))")
-            speakResponseErrorFallback()
+            speakWithSystemVoice("My voice isn't working right now. My reply is in the chat.")
         }
     }
 
@@ -1459,7 +1505,7 @@ final class CompanionManager: ObservableObject {
         earlySpeechTask?.cancel()
         earlySpeechTask = nil
         textSpokenBeforeDrawing = nil
-        elevenLabsTTSClient.stopPlayback()
+        voicePlayer.stopPlayback()
         clearScreenDrawing()
         guidePlayer.stop()
     }
@@ -1667,8 +1713,9 @@ final class CompanionManager: ObservableObject {
         let mouseLocation = NSEvent.mouseLocation
         guidePlayer.start(
             cues,
-            spokenWords: isSpoken ? elevenLabsTTSClient.spokenWords : [],
-            playbackTime: { [weak self] in isSpoken ? self?.elevenLabsTTSClient.playbackTime : nil },
+            spokenWords: { [weak self] in isSpoken ? self?.voicePlayer.spokenWords ?? [] : [] },
+            isMoreSpeechComing: { [weak self] in isSpoken && self?.voicePlayer.isMakingSpeech == true },
+            playbackTime: { [weak self] in isSpoken ? self?.voicePlayer.playbackTime : nil },
             delay: delay,
             pointerStart: CGPoint(x: mouseLocation.x + 35, y: mouseLocation.y - 25)
         )

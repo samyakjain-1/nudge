@@ -19,28 +19,6 @@ nonisolated struct SubtitleWord: Equatable {
 nonisolated enum SubtitleTiming {
     private static let maximumWordsPerLine = 12
 
-    /// Joins the per-character timings ElevenLabs returns into words.
-    static func words(characters: [String], startTimes: [Double]) -> [SubtitleWord] {
-        var words: [SubtitleWord] = []
-        var currentText = ""
-        var currentStartTime = 0.0
-        for (character, startTime) in zip(characters, startTimes) {
-            if character.allSatisfy(\.isWhitespace) {
-                if !currentText.isEmpty {
-                    words.append(SubtitleWord(text: currentText, startTime: currentStartTime))
-                    currentText = ""
-                }
-            } else {
-                if currentText.isEmpty { currentStartTime = startTime }
-                currentText += character
-            }
-        }
-        if !currentText.isEmpty {
-            words.append(SubtitleWord(text: currentText, startTime: currentStartTime))
-        }
-        return words
-    }
-
     /// The words shown together: a new line starts after a sentence ends, or
     /// once there are too many to read at a glance.
     static func lines(of words: [SubtitleWord]) -> [[SubtitleWord]] {
@@ -99,16 +77,18 @@ final class SubtitleOverlayManager {
     private let panelSize = NSSize(width: 760, height: 180)
     private let distanceFromBottom: CGFloat = 24
 
-    /// - Parameter playbackTime: The voice's position, or nil once it has stopped.
+    /// - Parameters:
+    ///   - words: Asked for again as they are shown, as more arrive while speaking.
+    ///   - playbackTime: The voice's position, or nil once it has stopped.
     func show(
-        words: [SubtitleWord],
+        words: @escaping @MainActor () -> [SubtitleWord],
         style: SubtitleStyle,
         accentColor: Color,
         playbackTime: @escaping @MainActor () -> TimeInterval?
     ) {
         hide()
-        let lines = SubtitleTiming.lines(of: words)
-        guard !lines.isEmpty,
+        let firstLines = SubtitleTiming.lines(of: words())
+        guard !firstLines.isEmpty,
               let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
         else { return }
 
@@ -125,7 +105,7 @@ final class SubtitleOverlayManager {
                 : screen.visibleFrame.minY + distanceFromBottom
         ))
 
-        update(lines: lines, elapsedTime: 0)
+        update(lines: firstLines, elapsedTime: 0)
         subtitlePanel.orderFrontRegardless()
 
         playbackTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
@@ -135,7 +115,7 @@ final class SubtitleOverlayManager {
                     self.hide()
                     return
                 }
-                self.update(lines: lines, elapsedTime: elapsedTime)
+                self.update(lines: SubtitleTiming.lines(of: words()), elapsedTime: elapsedTime)
             }
         }
     }

@@ -2,23 +2,18 @@
 //  NudgeVoiceOption.swift
 //  Nudge
 //
-//  The ElevenLabs voices the user can switch between. These two can be used
-//  by ID on a free ElevenLabs account.
+//  The Phonon voices the user can switch between.
 //
 
 import Foundation
 
 enum NudgeVoiceOption: String, CaseIterable {
-    case bella, adam
+    case harper, zoey
 
     var displayName: String { rawValue.capitalized }
 
-    var elevenLabsVoiceID: String {
-        switch self {
-        case .bella: return "hpp4J3VqNfWAUOO0d1Us"
-        case .adam: return "pNInz6obpgDQGcFmaJgB"
-        }
-    }
+    /// The voice's name among the model's files.
+    var phononVoiceName: String { "en_us_" + displayName }
 
     /// The voice after this one, so one button can step through them all.
     var next: NudgeVoiceOption {

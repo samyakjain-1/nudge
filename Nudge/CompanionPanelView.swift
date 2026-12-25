@@ -25,7 +25,6 @@ struct CompanionPanelView: View {
     @State private var isShowingColorSwatches = false
     @State private var isShowingSubtitleStyles = false
     @State private var typedAnthropicAPIKey = ""
-    @State private var typedElevenLabsAPIKey = ""
     @State private var isReplacingAPIKeys = false
     @State private var apiKeySaveErrorMessage: String?
 
@@ -190,6 +189,9 @@ struct CompanionPanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             if companionManager.isSpeechModelUnavailable {
                 panelCard { speechModelStatusRow }
+            }
+            if let voiceModelStatusText {
+                panelCard { voiceModelStatusRow(voiceModelStatusText) }
             }
 
             if let walkthrough = companionManager.walkthrough {
@@ -409,7 +411,7 @@ struct CompanionPanelView: View {
             }
 
             HStack {
-                footerButton(title: "API keys", iconName: "key.fill") {
+                footerButton(title: "API key", iconName: "key.fill") {
                     if isReplacingAPIKeys {
                         closeAPIKeyEntryForm()
                     } else {
@@ -560,7 +562,7 @@ struct CompanionPanelView: View {
     @ViewBuilder
     private var permissionsCopySection: some View {
         if companionManager.allPermissionsGranted && !companionManager.hasAllAPIKeys {
-            Text("Add your API keys below to start talking.")
+            Text("Add your Anthropic API key below to start talking.")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(DS.Colors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -642,22 +644,58 @@ struct CompanionPanelView: View {
             Spacer()
 
             if case .failed = companionManager.speechModelStatus {
-                Button(action: {
-                    companionManager.retryLoadingSpeechModel()
-                }) {
-                    Text("Retry")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(DS.Colors.textOnAccent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule()
-                                .fill(DS.Colors.accent)
-                        )
-                }
-                .buttonStyle(.plain)
-                .pointerCursor()
+                retryButton { companionManager.retryLoadingSpeechModel() }
             }
+        }
+    }
+
+    private func retryButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("Retry")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(DS.Colors.textOnAccent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(DS.Colors.accent)
+                )
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+    }
+
+    private func voiceModelStatusRow(_ statusText: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "speaker.wave.2.fill")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(DS.Colors.warning)
+                .frame(width: 16)
+
+            Text(statusText)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(DS.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer()
+
+            if case .failed = companionManager.voiceModelStatus {
+                retryButton { companionManager.loadVoiceModel() }
+            }
+        }
+    }
+
+    /// Nil once the voice is ready.
+    private var voiceModelStatusText: String? {
+        switch companionManager.voiceModelStatus {
+        case .downloading(let percentComplete):
+            return "Downloading voice (one time): \(percentComplete)%"
+        case .preparing:
+            return "Preparing voice…"
+        case .failed(let message):
+            return "Voice failed to load. \(message)"
+        case .notLoaded, .ready:
+            return nil
         }
     }
 
@@ -674,7 +712,7 @@ struct CompanionPanelView: View {
         }
     }
 
-    // MARK: - API Keys
+    // MARK: - API Key
 
     @ViewBuilder
     private var apiKeysSection: some View {
@@ -682,7 +720,7 @@ struct CompanionPanelView: View {
             apiKeyEntryForm
         } else {
             HStack {
-                Text("API keys saved in Keychain")
+                Text("API key saved in Keychain")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(DS.Colors.textTertiary)
 
@@ -703,14 +741,13 @@ struct CompanionPanelView: View {
 
     private var apiKeyEntryForm: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("API KEYS")
+            Text("API KEY")
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                 .foregroundColor(DS.Colors.textTertiary)
 
             apiKeyField(title: "Anthropic API key", text: $typedAnthropicAPIKey)
-            apiKeyField(title: "ElevenLabs API key", text: $typedElevenLabsAPIKey)
 
-            Text("Stored in your Mac's Keychain and sent only to the service it belongs to.")
+            Text("Stored in your Mac's Keychain and sent only to Anthropic.")
                 .font(.system(size: 10))
                 .foregroundColor(DS.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -723,7 +760,7 @@ struct CompanionPanelView: View {
             }
 
             HStack(spacing: 8) {
-                let hasNothingTyped = typedAnthropicAPIKey.isEmpty && typedElevenLabsAPIKey.isEmpty
+                let hasNothingTyped = typedAnthropicAPIKey.isEmpty
 
                 Button(action: saveTypedAPIKeys) {
                     Text("Save")
@@ -777,11 +814,10 @@ struct CompanionPanelView: View {
     private func saveTypedAPIKeys() {
         do {
             try companionManager.saveAPIKeys([
-                .anthropic: typedAnthropicAPIKey,
-                .elevenLabs: typedElevenLabsAPIKey
+                .anthropic: typedAnthropicAPIKey
             ])
             apiKeySaveErrorMessage = nil
-            // Stay on the form if one of the two keys is still missing
+            // Stay on the form if the key is still missing
             if companionManager.hasAllAPIKeys {
                 closeAPIKeyEntryForm()
             }
@@ -792,7 +828,6 @@ struct CompanionPanelView: View {
 
     private func closeAPIKeyEntryForm() {
         typedAnthropicAPIKey = ""
-        typedElevenLabsAPIKey = ""
         apiKeySaveErrorMessage = nil
         isReplacingAPIKeys = false
     }

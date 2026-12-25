@@ -2,8 +2,8 @@
 //  KeychainAPIKeyStore.swift
 //  Nudge
 //
-//  Stores the user's Anthropic and ElevenLabs API keys in the macOS Keychain,
-//  encrypted by the system. Keys are typed into the notch panel and are never
+//  Stores the user's Anthropic API key in the macOS Keychain, encrypted by the
+//  system. Keys are typed into the notch panel and are never
 //  written to UserDefaults, Info.plist, logs or the app bundle.
 //
 
@@ -13,7 +13,6 @@ import Security
 /// The raw value is the Keychain account name the key is stored under.
 enum NudgeAPIKey: String, CaseIterable {
     case anthropic = "anthropic-api-key"
-    case elevenLabs = "elevenlabs-api-key"
 }
 
 struct KeychainAPIKeyStoreError: LocalizedError {
