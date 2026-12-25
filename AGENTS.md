@@ -42,6 +42,8 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 
 **Global Push-To-Talk Shortcut**: Background push-to-talk uses a listen-only `CGEvent` tap instead of an AppKit global monitor so modifier-based shortcuts like `ctrl + option` are detected more reliably while the app is running in the background.
 
+**Web Search**: Spoken and typed requests give Claude Anthropic's server-side web search tool (`web_search_20250305`, three searches at most; $10 per 1,000 plus tokens), and Claude decides when to use it. The system prompt gets today's date and tells it not to announce searches, read out addresses or put private things from the screen in a query. Only the reply's text is kept, so citations and results are not shown or sent back as history. If the account has web search turned off, the request is retried without it. The log records that a search happened, never the query.
+
 **Front App Controls**: Each request also tells Claude the names, centers and sizes (in screenshot pixels) of the buttons, links, fields and menu bar titles in the front app's focused window, read through Accessibility, so it can point without estimating. The list is added to that screen's image label and is not kept in history. `FrontWindowControlReader` starts when the push-to-talk keys are released (so positions match the screenshot), runs off the main thread, stops after 1.5s or 150 controls, and leaves out typed text. Only the count and time are logged. Chromium browsers get `AXEnhancedUserInterface` turned on so they describe their pages.
 
 **Subtitles**: With the Subtitles tile on (off by default), speech uses ElevenLabs' `with-timestamps` endpoint, and `SubtitleOverlayManager` shows one sentence (12 words at most) at a time along the bottom of the mouse's screen (the Notch style hangs from the top) in a click-through panel. The Subtitle style tile picks one of six looks (`SubtitleStyle`), highlighting the word at the player's `currentTime`. The macOS fallback voice has no subtitles.
@@ -69,7 +71,7 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 | File | Lines | Purpose |
 |------|-------|---------|
 | `NudgeApp.swift` | ~76 | App entry point. Uses `@NSApplicationDelegateAdaptor` with `CompanionAppDelegate` which creates `NotchPanelManager` and starts `CompanionManager`. No main window — the app lives entirely at the notch. |
-| `CompanionManager.swift` | ~1836 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, ElevenLabs TTS, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
+| `CompanionManager.swift` | ~1851 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, ElevenLabs TTS, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
 | `FunctionPlot.swift` | ~422 | Reads a `plot:` line, evaluates the function and cuts its curve into the pieces that fit on a graph. |
 | `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
 | `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
@@ -108,7 +110,7 @@ The speech model (about 600 MB) is downloaded from Hugging Face on first launch 
 | `AppleSpeechTranscriptionProvider.swift` | ~147 | Local fallback transcription provider backed by Apple's Speech framework. |
 | `BuddyAudioConversionSupport.swift` | ~108 | Audio conversion helpers. Converts live mic buffers to PCM16 mono audio and builds WAV payloads for upload-based providers. |
 | `GlobalPushToTalkShortcutMonitor.swift` | ~139 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions. |
-| `ClaudeAPI.swift` | ~226 | Claude vision API client with streaming (SSE). TLS warmup optimization, image MIME detection, conversation history support. |
+| `ClaudeAPI.swift` | ~260 | Claude vision API client with streaming (SSE). TLS warmup optimization, image MIME detection, conversation history support. |
 | `ElevenLabsTTSClient.swift` | ~86 | ElevenLabs TTS client. Sends text to the ElevenLabs API, plays back audio via `AVAudioPlayer`. Exposes `isPlaying` for transient cursor scheduling. |
 | `DesignSystem.swift` | ~178 | Design system tokens — colors, corner radii and the pointer cursor. All UI references `DS.Colors`, `DS.CornerRadius`, etc. |
 | `WindowPositionManager.swift` | ~150 | Checks and requests the Screen Recording and Accessibility permissions. |

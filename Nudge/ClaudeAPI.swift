@@ -113,6 +113,7 @@ class ClaudeAPI {
         systemPrompt: String,
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
+        allowsWebSearch: Bool = false,
         onTextChunk: @MainActor @Sendable (String) -> Void
     ) async throws -> (text: String, duration: TimeInterval) {
         let startTime = Date()
@@ -149,7 +150,7 @@ class ClaudeAPI {
         ])
         messages.append(["role": "user", "content": contentBlocks])
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
             // Room for a drawing after the answer. This is only a ceiling: a
             // short reply costs the same as with a lower one.
@@ -158,6 +159,11 @@ class ClaudeAPI {
             "system": systemPrompt,
             "messages": messages
         ]
+        if allowsWebSearch {
+            // Anthropic runs the searches inside this same request. The basic
+            // version, because result filtering adds a code step and more wait.
+            body["tools"] = [["type": "web_search_20250305", "name": "web_search", "max_uses": 3]]
+        }
 
         let bodyData = try JSONSerialization.data(withJSONObject: body)
         request.httpBody = bodyData
@@ -182,6 +188,19 @@ class ClaudeAPI {
                 errorBodyChunks.append(line)
             }
             let errorBody = errorBodyChunks.joined(separator: "\n")
+            // Web search can be turned off for the whole account in the Claude
+            // Console, which rejects the request. Answer without it instead.
+            if allowsWebSearch, httpResponse.statusCode == 400,
+               errorBody.localizedCaseInsensitiveContains("web search") || errorBody.contains("web_search") {
+                NudgeLog.record("web search rejected by the API, answering without it")
+                return try await analyzeImageStreaming(
+                    images: images,
+                    systemPrompt: systemPrompt,
+                    conversationHistory: conversationHistory,
+                    userPrompt: userPrompt,
+                    onTextChunk: onTextChunk
+                )
+            }
             throw NSError(
                 domain: "ClaudeAPI",
                 code: httpResponse.statusCode,
@@ -191,6 +210,9 @@ class ClaudeAPI {
 
         // Parse SSE stream — each event is "data: {json}\n\n"
         var accumulatedResponseText = ""
+        // Text before and after a search arrives as separate blocks, which
+        // would otherwise run together as one word
+        var needsSpaceAfterSearch = false
 
         for try await line in byteStream.lines {
             // SSE lines look like: "data: {...}"
@@ -206,12 +228,24 @@ class ClaudeAPI {
                 continue
             }
 
+            if eventType == "content_block_start",
+               let contentBlock = eventPayload["content_block"] as? [String: Any],
+               contentBlock["type"] as? String == "server_tool_use" {
+                // The query is left out of the log, since it says what was asked
+                NudgeLog.record("searching the web")
+                needsSpaceAfterSearch = !accumulatedResponseText.isEmpty
+            }
+
             // We care about content_block_delta events that contain text chunks
             if eventType == "content_block_delta",
                let delta = eventPayload["delta"] as? [String: Any],
                let deltaType = delta["type"] as? String,
                deltaType == "text_delta",
                let textChunk = delta["text"] as? String {
+                if needsSpaceAfterSearch {
+                    accumulatedResponseText += " "
+                    needsSpaceAfterSearch = false
+                }
                 accumulatedResponseText += textChunk
                 // Send the accumulated text so far to the UI for progressive rendering
                 let currentAccumulatedText = accumulatedResponseText
