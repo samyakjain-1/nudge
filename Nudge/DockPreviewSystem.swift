@@ -12,6 +12,12 @@ import AppKit
 import ApplicationServices
 import ScreenCaptureKit
 
+/// The window number behind an Accessibility window. A private macOS call, but
+/// the only exact link between the two: an app's windows often share a size,
+/// position and title.
+@_silgen_name("_AXUIElementGetWindow")
+private func getWindowNumber(ofAccessibilityWindow windowElement: AXUIElement, into windowNumber: UnsafeMutablePointer<CGWindowID>) -> AXError
+
 /// A running app whose Dock icon is under the pointer.
 struct HoveredDockApp: Equatable {
     let processIdentifier: pid_t
@@ -24,8 +30,6 @@ struct HoveredDockApp: Equatable {
 struct DockWindowPreview: Identifiable {
     let id: CGWindowID
     let title: String
-    /// In screen coordinates measured from the top left, as Accessibility reports them.
-    let windowFrame: CGRect
     /// Nil if macOS could not take a picture, for example of a minimized window.
     let image: NSImage?
 }
@@ -143,15 +147,14 @@ final class MacDockPreviewSystem: DockPreviewSystem {
             previews.append(DockWindowPreview(
                 id: window.windowID,
                 title: window.title ?? "",
-                windowFrame: window.frame,
                 image: await picture(of: window, fitting: thumbnailSize)
             ))
         }
         return previews
     }
 
-    /// Pairs each window Accessibility lists with one captured window. Each is
-    /// used once, so a hidden twin of the same size is left over.
+    /// The captured windows that Accessibility also lists, so hidden ones are
+    /// left over.
     private func windowsTheAppReportsAsOpen(_ capturedWindows: [SCWindow], ofApp processIdentifier: pid_t) -> [SCWindow] {
         let appElement = AXUIElementCreateApplication(processIdentifier)
         AXUIElementSetMessagingTimeout(appElement, 0.25)
@@ -164,10 +167,8 @@ final class MacDockPreviewSystem: DockPreviewSystem {
         for windowElement in windowElements {
             let subrole = stringAttribute(kAXSubroleAttribute, of: windowElement)
             guard subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole,
-                  let elementFrame = frame(of: windowElement) else { continue }
-            let elementTitle = stringAttribute(kAXTitleAttribute, of: windowElement)
-            let sameFrame = unmatchedWindows.indices.filter { isSameFrame(elementFrame, unmatchedWindows[$0].frame) }
-            guard let matchIndex = sameFrame.first(where: { unmatchedWindows[$0].title == elementTitle }) ?? sameFrame.first else { continue }
+                  let elementWindowID = windowID(of: windowElement),
+                  let matchIndex = unmatchedWindows.firstIndex(where: { $0.windowID == elementWindowID }) else { continue }
             openWindows.append(unmatchedWindows.remove(at: matchIndex))
         }
         return openWindows
@@ -202,8 +203,7 @@ final class MacDockPreviewSystem: DockPreviewSystem {
 
         if let windowPreview,
            let windowElements = attribute(kAXWindowsAttribute, of: appElement) as? [AXUIElement],
-           let chosenWindow = windowElements.first(where: { isSameWindow($0, as: windowPreview) })
-               ?? windowElements.first(where: { stringAttribute(kAXTitleAttribute, of: $0) == windowPreview.title }) {
+           let chosenWindow = windowElements.first(where: { windowID(of: $0) == windowPreview.id }) {
             AXUIElementSetAttributeValue(chosenWindow, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
             AXUIElementPerformAction(chosenWindow, kAXRaiseAction as CFString)
             AXUIElementSetAttributeValue(chosenWindow, kAXMainAttribute as CFString, kCFBooleanTrue)
@@ -215,24 +215,18 @@ final class MacDockPreviewSystem: DockPreviewSystem {
         runningApp.activate()
     }
 
-    private func isSameWindow(_ windowElement: AXUIElement, as windowPreview: DockWindowPreview) -> Bool {
-        guard let elementFrame = frame(of: windowElement) else { return false }
-        return isSameFrame(elementFrame, windowPreview.windowFrame)
-    }
-
-    private func isSameFrame(_ firstFrame: CGRect, _ secondFrame: CGRect) -> Bool {
-        abs(firstFrame.minX - secondFrame.minX) < 2
-            && abs(firstFrame.minY - secondFrame.minY) < 2
-            && abs(firstFrame.width - secondFrame.width) < 2
-            && abs(firstFrame.height - secondFrame.height) < 2
-    }
-
     // MARK: - Accessibility Helpers
 
     private func attribute(_ name: String, of element: AXUIElement) -> AnyObject? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return value
+    }
+
+    private func windowID(of windowElement: AXUIElement) -> CGWindowID? {
+        var windowID: CGWindowID = 0
+        guard getWindowNumber(ofAccessibilityWindow: windowElement, into: &windowID) == .success else { return nil }
+        return windowID
     }
 
     private func stringAttribute(_ name: String, of element: AXUIElement) -> String? {
