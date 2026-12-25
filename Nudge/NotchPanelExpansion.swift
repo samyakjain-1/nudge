@@ -35,6 +35,7 @@ final class NotchPanelLayout: ObservableObject {
 nonisolated enum NotchActivity: String, Equatable {
     case listening = "Listening"
     case thinking = "Thinking"
+    case speaking = "Speaking"
     /// Words are being typed into the app in front.
     case dictating = "Dictating"
     /// Shows the step number, with Next and Stop buttons in place of the word.

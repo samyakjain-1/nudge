@@ -234,6 +234,16 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    /// True while the voice is reading a reply out.
+    @Published private(set) var isSpeakingReply = false
+    private var speechFollowingTask: Task<Void, Never>?
+
+    /// What went wrong, dropped down from the notch until it is dismissed.
+    @Published private(set) var notchError: NotchError?
+    private var notchErrorDismissTask: Task<Void, Never>?
+    private var failedRequest: (transcript: String, shouldSpeakReply: Bool, isAfterWalkthroughClick: Bool)?
+    private var transcriptionErrorCancellable: AnyCancellable?
+
     /// True from the dictation keys going down until the words are transcribed.
     @Published private(set) var isDictatingToApp = false
     /// True while the dictation keys are held down and being listened to.
@@ -370,6 +380,7 @@ final class CompanionManager: ObservableObject {
         startPermissionPolling()
         bindVoiceStateObservation()
         bindAudioPowerLevel()
+        bindTranscriptionErrors()
         bindShortcutTransitions()
         bindSpeechModelStatus()
         bindVoiceModelStatus()
@@ -516,6 +527,9 @@ final class CompanionManager: ObservableObject {
         currentResponseTask = nil
         shortcutTransitionCancellable?.cancel()
         dictationTransitionCancellable?.cancel()
+        transcriptionErrorCancellable?.cancel()
+        speechFollowingTask?.cancel()
+        notchErrorDismissTask?.cancel()
         escapeKeyCancellable?.cancel()
         voiceStateCancellable?.cancel()
         audioPowerCancellable?.cancel()
@@ -613,6 +627,15 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    private func bindTranscriptionErrors() {
+        transcriptionErrorCancellable = buddyDictationManager.$lastErrorMessage
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] errorMessage in
+                self?.showNotchError(NotchError(title: "Couldn't hear that", detail: errorMessage))
+            }
+    }
+
     private func bindAudioPowerLevel() {
         audioPowerCancellable = buddyDictationManager.$currentAudioPowerLevel
             .receive(on: DispatchQueue.main)
@@ -694,6 +717,7 @@ final class CompanionManager: ObservableObject {
             }
             // The user is already talking, so skip the rest of the onboarding demo
             cancelOnboardingDemo()
+            dismissNotchError()
 
             // Cancel any pending transient hide so the overlay stays visible
             transientHideTask?.cancel()
@@ -788,6 +812,7 @@ final class CompanionManager: ObservableObject {
                 voiceState = .idle
             }
 
+            dismissNotchError()
             isDictatingToApp = true
             isHoldingToDictate = true
             pendingDictationStartTask?.cancel()
@@ -1281,6 +1306,7 @@ final class CompanionManager: ObservableObject {
         cancelResponseInProgress()
         pendingUserMessage = transcript
         chatErrorMessage = nil
+        dismissNotchError()
         NudgeLog.record("request: \(shouldSpeakReply ? "spoken" : "typed"), \(transcript.count) characters, model \(selectedModel)")
 
         let controlsTask = frontWindowControlsTask ?? startReadingFrontWindowControls()
@@ -1554,6 +1580,12 @@ final class CompanionManager: ObservableObject {
                 if !Task.isCancelled {
                     chatErrorMessage = "I couldn't get a response. Check your Anthropic key and credits."
                     if shouldSpeakReply {
+                        failedRequest = (transcript, shouldSpeakReply, isAfterWalkthroughClick)
+                        showNotchError(NotchError(
+                            title: "Couldn't get a response",
+                            detail: "Check your internet, Anthropic key and credits.",
+                            canTryAgain: true
+                        ))
                         speakResponseErrorFallback()
                     }
                 }
@@ -1605,6 +1637,7 @@ final class CompanionManager: ObservableObject {
         Task {
             do {
                 try await voicePlayer.speakText(utterance, voice: selectedVoice, subtitleStyle: nil, accentColor: selectedCursorColor.color)
+                followSpeechForNotch()
             } catch is CancellationError {
                 // The user has moved on
             } catch {
@@ -1634,12 +1667,14 @@ final class CompanionManager: ObservableObject {
             // speakText returns once the first sentence is playing
             NudgeLog.record("speech started")
             voiceState = .responding
+            followSpeechForNotch()
             fadeOutOnboardingMusicAfterSpokenReply()
         } catch {
             // Being interrupted by the user is not an error
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             print("⚠️ Voice error: \(error)")
             NudgeLog.record("ERROR speech: \(String(error.localizedDescription.prefix(300)))")
+            showNotchError(NotchError(title: "My voice isn't working", detail: "The reply is in the Chat tab."))
             speakWithSystemVoice("My voice isn't working right now. My reply is in the chat.")
         }
     }
@@ -1666,8 +1701,52 @@ final class CompanionManager: ObservableObject {
         earlySpeechTask = nil
         textSpokenBeforeDrawing = nil
         voicePlayer.stopPlayback()
+        speechFollowingTask?.cancel()
+        isSpeakingReply = false
         clearScreenDrawing()
         guidePlayer.stop()
+    }
+
+    /// The voice does not say when it finishes, so the notch looks until it has.
+    private func followSpeechForNotch() {
+        speechFollowingTask?.cancel()
+        isSpeakingReply = true
+        speechFollowingTask = Task {
+            while voicePlayer.isPlaying {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+            }
+            isSpeakingReply = false
+        }
+    }
+
+    // MARK: - Notch Errors
+
+    private func showNotchError(_ error: NotchError) {
+        notchErrorDismissTask?.cancel()
+        notchError = error
+        notchErrorDismissTask = Task {
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled else { return }
+            notchError = nil
+        }
+    }
+
+    func dismissNotchError() {
+        notchErrorDismissTask?.cancel()
+        notchError = nil
+    }
+
+    /// Asks again what could not be answered, with a new screenshot.
+    func retryFailedRequest() {
+        guard let failedRequest else { return }
+        self.failedRequest = nil
+        cancelResponseInProgress()
+        sendTranscriptToClaudeWithScreenshot(
+            transcript: failedRequest.transcript,
+            shouldSpeakReply: failedRequest.shouldSpeakReply,
+            isAfterWalkthroughClick: failedRequest.isAfterWalkthroughClick
+        )
     }
 
     // MARK: - Walkthrough

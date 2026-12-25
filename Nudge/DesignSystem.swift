@@ -106,6 +106,13 @@ enum DS {
         /// Marks made with the highlighter are yellow whatever the arrow color.
         static let highlighterYellow = Color(hex: "#FFE500")
 
+        // ── Notch States ─────────────────────────────────────────────
+
+        static let notchListening = Color(hex: "#3FD8E8")
+        static let notchThinking = Color(hex: "#B794F6")
+        static let notchSpeaking = Color(hex: "#FFA03C")
+        static let notchDictating = Color(hex: "#FF5A52")
+
         // ── Sticky Notes ─────────────────────────────────────────────
 
         static let noteYellow = Color(hex: "#FFE66D")

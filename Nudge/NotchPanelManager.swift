@@ -123,16 +123,12 @@ private struct NotchTabView: View {
             // Left wing: the sound bars or spinner, as the cursor shows them.
             // A ZStack, so the wing keeps its width while it is empty.
             ZStack {
-                if notchTabState.activity == .listening {
-                    CursorWaveformView(cursorColor: cursorColor, audioPowerLevel: companionManager.currentAudioPowerLevel)
-                } else if notchTabState.activity == .thinking {
-                    CursorSpinnerView(cursorColor: cursorColor)
-                } else if notchTabState.activity == .dictating {
-                    if companionManager.isHoldingToDictate {
-                        CursorWaveformView(cursorColor: cursorColor, audioPowerLevel: companionManager.currentAudioPowerLevel)
-                    } else {
-                        CursorSpinnerView(cursorColor: cursorColor)
-                    }
+                if let activity = notchTabState.activity, activity != .walkthrough {
+                    NotchActivityIndicator(
+                        activity: activity,
+                        isHoldingToDictate: companionManager.isHoldingToDictate,
+                        audioPowerLevel: companionManager.currentAudioPowerLevel
+                    )
                 } else if notchTabState.activity == .walkthrough, let walkthrough = companionManager.walkthrough {
                     Text("Step \(walkthrough.stepNumber)")
                         .font(.system(size: 12, weight: .medium))
@@ -157,7 +153,7 @@ private struct NotchTabView: View {
 
                 Text(notchTabState.activity == .walkthrough ? "" : notchTabState.activity?.rawValue ?? "")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(DS.Colors.textPrimary)
+                    .foregroundColor(notchTabState.activity?.color ?? DS.Colors.textPrimary)
                     .frame(width: wingWidth)
                     .opacity(isExpanded ? 1 : 0)
             }
@@ -256,6 +252,8 @@ final class NotchPanelManager: NSObject {
     private var notchActivityCancellable: AnyCancellable?
     private var currentNotchActivity: NotchActivity?
     private var shrinkNotchTabWorkItem: DispatchWorkItem?
+    private var notchErrorPanel: NSPanel?
+    private var notchErrorCancellable: AnyCancellable?
     /// The tab's frame when it is not showing activity.
     private var closedNotchTabWindowFrame = NSRect.zero
     /// False as soon as the panel starts closing, while its window is still visible.
@@ -280,6 +278,7 @@ final class NotchPanelManager: NSObject {
         super.init()
         showNotchTab()
         observeNotchActivity()
+        observeNotchErrors()
 
         dismissPanelObserver = NotificationCenter.default.addObserver(
             forName: .nudgeDismissPanel,
@@ -433,11 +432,15 @@ final class NotchPanelManager: NSObject {
     private func observeNotchActivity() {
         notchActivityCancellable = companionManager.$isPushToTalkShortcutHeld
             .combineLatest(companionManager.$voiceState, companionManager.$walkthrough, companionManager.$isDictatingToApp)
-            .map { isShortcutHeld, voiceState, walkthrough, isDictatingToApp -> NotchActivity? in
+            .combineLatest(companionManager.$isSpeakingReply)
+            .map { inputs, isSpeakingReply -> NotchActivity? in
+                let (isShortcutHeld, voiceState, walkthrough, isDictatingToApp) = inputs
                 if isDictatingToApp { return .dictating }
                 // The held keys count as listening before the microphone is ready
                 if isShortcutHeld || voiceState == .listening { return .listening }
-                if voiceState == .processing { return .thinking }
+                // A walkthrough keeps its Next and Stop buttons while it is read out
+                if isSpeakingReply && walkthrough == nil { return .speaking }
+                if voiceState == .processing && !isSpeakingReply { return .thinking }
                 if walkthrough != nil { return .walkthrough }
                 return nil
             }
@@ -446,6 +449,55 @@ final class NotchPanelManager: NSObject {
             .sink { [weak self] notchActivity in
                 self?.showNotchActivity(notchActivity)
             }
+    }
+
+    // MARK: - Notch Errors
+
+    private func observeNotchErrors() {
+        notchErrorCancellable = companionManager.$notchError
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notchError in
+                self?.showNotchError(notchError)
+            }
+    }
+
+    /// The error has a window of its own, hanging from the top edge over the
+    /// notch, so the tab's window is never resized for it.
+    private func showNotchError(_ notchError: NotchError?) {
+        notchErrorPanel?.orderOut(nil)
+        notchErrorPanel?.contentView = nil
+        notchErrorPanel = nil
+
+        // The open panel already says what is wrong, and would be covered
+        guard let notchError, !isPanelOpen, let screen = notchScreen else { return }
+
+        let errorPanelSize = CGSize(
+            width: notchPanelLayout.notchWidth + notchTabState.wingWidth * 2,
+            height: notchPanelLayout.notchStripHeight + 140
+        )
+        let errorPanel = makeMenuBarStripPanel(level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
+        errorPanel.setFrame(
+            NSRect(
+                x: screen.frame.midX - errorPanelSize.width / 2,
+                y: screen.frame.maxY - errorPanelSize.height,
+                width: errorPanelSize.width,
+                height: errorPanelSize.height
+            ),
+            display: false
+        )
+
+        let hostingView = FirstClickHostingView(rootView: NotchErrorView(
+            notchError: notchError,
+            notchStripHeight: notchPanelLayout.notchStripHeight,
+            onTryAgain: { [weak self] in self?.companionManager.retryFailedRequest() },
+            onDismiss: { [weak self] in self?.companionManager.dismissNotchError() }
+        ))
+        hostingView.sizingOptions = []
+        hostingView.safeAreaRegions = []
+        errorPanel.setHostedContent(hostingView)
+        errorPanel.orderFrontRegardless()
+        notchErrorPanel = errorPanel
     }
 
     private func showNotchActivity(_ notchActivity: NotchActivity?) {
@@ -591,6 +643,7 @@ final class NotchPanelManager: NSObject {
 
         orderOutClosedPanelWorkItem?.cancel()
         isPanelOpen = true
+        companionManager.dismissNotchError()
         NudgeLog.record("notch: opening panel")
         positionPanelOverNotch()
 
