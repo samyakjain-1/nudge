@@ -138,6 +138,22 @@ final class ChalkboardWindowManager {
         return lines
     }
 
+    /// Where some words are on a board, in AppKit screen coordinates. The newest
+    /// board is looked at first.
+    func screenFrame(ofWords words: String, isWholeWritingOnly: Bool) -> CGRect? {
+        for board in openBoards.reversed() {
+            guard let layoutFrame = board.layout?.frame(ofWords: words, isWholeWritingOnly: isWholeWritingOnly) else { continue }
+            let boardFrame = board.panel.frame
+            return CGRect(
+                x: boardFrame.minX + (layoutFrame.minX + contentPadding) * board.scale,
+                y: boardFrame.maxY - (layoutFrame.maxY + contentPadding) * board.scale,
+                width: layoutFrame.width * board.scale,
+                height: layoutFrame.height * board.scale
+            )
+        }
+        return nil
+    }
+
     /// The frames of the boards that have one of these points on them.
     func boardFrames(containingAnyOf screenPoints: [CGPoint]) -> [CGRect] {
         openBoards.map(\.panel.frame).filter { boardFrame in screenPoints.contains { boardFrame.contains($0) } }
@@ -149,19 +165,23 @@ final class ChalkboardWindowManager {
     ///   - titlesToClose: Titles of boards to take down, or "all".
     ///   - keptAreas: What on screen the boards should not cover.
     ///   - isAlreadyDrawn: Shows the boards finished instead of drawing them.
+    ///   - maximumDrawingSeconds: The longest the pointer spends drawing them.
+    /// - Returns: How long the drawing takes.
+    @discardableResult
     func show(
         _ requestedContents: [ChalkboardContent],
         closing titlesToClose: [String] = [],
         on screen: NSScreen,
         penColor: Color,
         keptAreas: [CGRect] = [],
-        isAlreadyDrawn: Bool = false
-    ) {
+        isAlreadyDrawn: Bool = false,
+        maximumDrawingSeconds: TimeInterval = 10
+    ) -> TimeInterval {
         let contents = Array(requestedContents.prefix(maximumBoardCount))
         let boards = boardsToShow(contents, closing: titlesToClose, penColor: penColor)
         guard !boards.isEmpty else {
             NudgeLog.record("chalkboards up: \(openBoards.count)")
-            return
+            return 0
         }
         let otherBoards = openBoards.filter { openBoard in !boards.contains { $0 === openBoard } }
 
@@ -248,12 +268,11 @@ final class ChalkboardWindowManager {
                 + (isClear(placements) ? "clear of what was kept" : "no room to stay clear"))
         }
 
-        if isAlreadyDrawn {
-            drawInTurn([], others: otherBoards + boards)
-        } else {
-            drawInTurn(boards, others: otherBoards)
-        }
+        let drawingDuration = isAlreadyDrawn
+            ? drawInTurn([], others: otherBoards + boards, maximumDrawingSeconds: maximumDrawingSeconds)
+            : drawInTurn(boards, others: otherBoards, maximumDrawingSeconds: maximumDrawingSeconds)
         NudgeLog.record("chalkboards up: \(openBoards.count)")
+        return drawingDuration
     }
 
     func closeAll() {
@@ -350,7 +369,11 @@ final class ChalkboardWindowManager {
 
     /// Shows what is on the boards. The pointer draws one board after another, and
     /// boards that were already up are not drawn again.
-    private func drawInTurn(_ boards: [OpenBoard], others otherBoards: [OpenBoard]) {
+    private func drawInTurn(
+        _ boards: [OpenBoard],
+        others otherBoards: [OpenBoard],
+        maximumDrawingSeconds: TimeInterval
+    ) -> TimeInterval {
         var drawingDelay: TimeInterval = 0
         for board in otherBoards + boards {
             guard let layout = board.layout else { continue }
@@ -364,8 +387,8 @@ final class ChalkboardWindowManager {
                     if let board { self?.closeForUser(board) }
                 },
                 drawingDelay: drawingDelay,
-                // However much there is, it is all drawn in about ten seconds
-                maximumDrawingDuration: 10 / Double(max(1, boards.count)),
+                // However much there is, it is all drawn within the time given
+                maximumDrawingDuration: maximumDrawingSeconds / Double(max(1, boards.count)),
                 isAlreadyDrawn: isAlreadyDrawn
             )
             if !isAlreadyDrawn { drawingDelay += chalkboardView.penTimeline.duration }
@@ -377,6 +400,7 @@ final class ChalkboardWindowManager {
                     .frame(width: boardFrame.width, height: boardFrame.height, alignment: .topLeading)
             )))
         }
+        return drawingDelay
     }
 
     private func closeForUser(_ board: OpenBoard) {

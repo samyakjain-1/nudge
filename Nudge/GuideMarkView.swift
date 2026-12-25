@@ -1,0 +1,107 @@
+//
+//  GuideMarkView.swift
+//  Nudge
+//
+//  Draws the current mark of an explanation over Nudge's windows, with the arrow
+//  pointer tracing it. It sits in the click-through cursor overlay.
+//
+
+import SwiftUI
+
+struct GuideMarkView: View {
+    @ObservedObject var player: GuidePlayer
+    /// The screen this overlay covers, in AppKit coordinates.
+    let screenFrame: CGRect
+    let markerColor: Color
+
+    var body: some View {
+        if let mark = player.mark {
+            TimelineView(.animation) { timelineContext in
+                markView(mark, elapsedTime: timelineContext.date.timeIntervalSince(mark.startDate))
+            }
+            .frame(width: screenFrame.width, height: screenFrame.height, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .id(mark.number)
+        }
+    }
+
+    private func markView(_ mark: GuideMark, elapsedTime: TimeInterval) -> some View {
+        // The overlay counts down from the screen's top-left corner
+        let targetFrame = CGRect(
+            x: mark.target.frame.minX - screenFrame.minX,
+            y: screenFrame.maxY - mark.target.frame.maxY,
+            width: mark.target.frame.width,
+            height: mark.target.frame.height
+        )
+        let departurePoint = CGPoint(
+            x: mark.departurePoint.x - screenFrame.minX,
+            y: screenFrame.maxY - mark.departurePoint.y
+        )
+        // Parts of a model are pointed at, and lit up in the model itself
+        let kind = mark.target.shape == .part ? GuideCue.Kind.point : mark.kind
+        let strokePath = Self.strokePath(kind: kind, shape: mark.target.shape, around: targetFrame)
+        let penTimeline = PenTimeline(penPaths: [strokePath], restingPoint: departurePoint, maximumDuration: 1.1)
+        let progress = penTimeline.progress(ofStroke: 0, at: elapsedTime)
+
+        return ZStack(alignment: .topLeading) {
+            switch kind {
+            case .highlight where mark.target.shape == .writing:
+                strokePath
+                    .trim(from: 0, to: progress)
+                    .stroke(markerColor.opacity(0.38), style: StrokeStyle(lineWidth: targetFrame.height + 4, lineCap: .butt))
+            case .point:
+                pulsingRing(at: CGPoint(x: targetFrame.midX, y: targetFrame.midY), elapsedTime: elapsedTime)
+            default:
+                strokePath
+                    .trim(from: 0, to: progress)
+                    .stroke(markerColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+                    .shadow(color: .black.opacity(0.45), radius: 2)
+                    // A round line cap would otherwise show as a dot before its turn
+                    .opacity(progress > 0 ? 1 : 0)
+            }
+
+            // Stays where the stroke ended
+            PenCursor(
+                color: markerColor,
+                tipPosition: penTimeline.penPosition(at: elapsedTime, returningTo: strokePath.currentPoint)
+            )
+        }
+    }
+
+    private func pulsingRing(at center: CGPoint, elapsedTime: TimeInterval) -> some View {
+        let pulse = CGFloat((elapsedTime * 0.9).truncatingRemainder(dividingBy: 1))
+        return Circle()
+            .stroke(markerColor, lineWidth: 2.5)
+            .frame(width: 16 + pulse * 30, height: 16 + pulse * 30)
+            .opacity(Double(1 - pulse))
+            .position(center)
+    }
+
+    static func strokePath(kind: GuideCue.Kind, shape: GuideTarget.Shape, around targetFrame: CGRect) -> Path {
+        var path = Path()
+        if kind == .point {
+            path.move(to: CGPoint(x: targetFrame.midX, y: targetFrame.midY))
+            return path
+        }
+        // A loop or a line would cut across a window, so it is framed instead
+        if shape == .window {
+            let outline = targetFrame.insetBy(dx: -5, dy: -5)
+            path.addRoundedRect(in: outline, cornerSize: CGSize(width: 12, height: 12))
+            return path
+        }
+        switch kind {
+        case .circle:
+            return MarkerStrokes.loop(around: targetFrame.insetBy(dx: 2, dy: 1))
+        case .underline:
+            path.move(to: CGPoint(x: targetFrame.minX - 2, y: targetFrame.maxY + 2))
+            path.addQuadCurve(
+                to: CGPoint(x: targetFrame.maxX + 4, y: targetFrame.maxY + 1),
+                control: CGPoint(x: targetFrame.midX, y: targetFrame.maxY + 6)
+            )
+        case .highlight, .point:
+            path.move(to: CGPoint(x: targetFrame.minX - 4, y: targetFrame.midY))
+            path.addLine(to: CGPoint(x: targetFrame.maxX + 4, y: targetFrame.midY))
+        }
+        return path
+    }
+}

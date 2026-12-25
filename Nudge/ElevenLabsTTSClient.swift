@@ -19,6 +19,14 @@ final class ElevenLabsTTSClient {
     /// audio finishes playing even if the caller doesn't hold a reference.
     private var audioPlayer: AVAudioPlayer?
     private let subtitleOverlayManager = SubtitleOverlayManager()
+    /// The words of the speech playing and when each is said.
+    private(set) var spokenWords: [SubtitleWord] = []
+
+    /// The voice's position, or nil when it is not playing.
+    var playbackTime: TimeInterval? {
+        guard let audioPlayer, audioPlayer.isPlaying else { return nil }
+        return audioPlayer.currentTime
+    }
 
     init() {
         let configuration = URLSessionConfiguration.default
@@ -31,12 +39,11 @@ final class ElevenLabsTTSClient {
     /// Throws on network or decoding errors. Cancellation-safe.
     /// - Parameter subtitleStyle: nil when subtitles are off.
     func speakText(_ text: String, voiceID: String, subtitleStyle: SubtitleStyle?, accentColor: Color) async throws {
-        let showsSubtitles = subtitleStyle != nil
+        spokenWords = []
         guard let elevenLabsAPIKey = KeychainAPIKeyStore.read(.elevenLabs),
-              // Subtitles need to know when each character is said, which only
-              // the with-timestamps endpoint returns, alongside the audio as JSON
-              let textToSpeechURL = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(voiceID)"
-                                        + (showsSubtitles ? "/with-timestamps" : "")) else {
+              // Subtitles and marks need to know when each character is said, which
+              // only the with-timestamps endpoint returns, alongside the audio as JSON
+              let textToSpeechURL = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(voiceID)/with-timestamps") else {
             throw NSError(domain: "ElevenLabsTTS", code: -1,
                           userInfo: [NSLocalizedDescriptionKey: "No ElevenLabs API key configured"])
         }
@@ -45,7 +52,7 @@ final class ElevenLabsTTSClient {
         request.httpMethod = "POST"
         request.setValue(elevenLabsAPIKey, forHTTPHeaderField: "xi-api-key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(showsSubtitles ? "application/json" : "audio/mpeg", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let body: [String: Any] = [
             "text": text,
@@ -73,21 +80,16 @@ final class ElevenLabsTTSClient {
 
         try Task.checkCancellation()
 
-        var audioData = data
-        var subtitleWords: [SubtitleWord] = []
-        if showsSubtitles {
-            let timedSpeech = try JSONDecoder().decode(TimedSpeech.self, from: data)
-            guard let decodedAudio = Data(base64Encoded: timedSpeech.audio_base64) else {
-                throw NSError(domain: "ElevenLabsTTS", code: -1,
-                              userInfo: [NSLocalizedDescriptionKey: "Invalid audio"])
-            }
-            audioData = decodedAudio
-            if let alignment = timedSpeech.alignment {
-                subtitleWords = SubtitleTiming.words(
-                    characters: alignment.characters,
-                    startTimes: alignment.character_start_times_seconds
-                )
-            }
+        let timedSpeech = try JSONDecoder().decode(TimedSpeech.self, from: data)
+        guard let audioData = Data(base64Encoded: timedSpeech.audio_base64) else {
+            throw NSError(domain: "ElevenLabsTTS", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "Invalid audio"])
+        }
+        if let alignment = timedSpeech.alignment {
+            spokenWords = SubtitleTiming.words(
+                characters: alignment.characters,
+                startTimes: alignment.character_start_times_seconds
+            )
         }
 
         let player = try AVAudioPlayer(data: audioData)
@@ -95,8 +97,8 @@ final class ElevenLabsTTSClient {
         player.play()
         print("🔊 ElevenLabs TTS: playing \(audioData.count / 1024)KB audio")
 
-        if let subtitleStyle, !subtitleWords.isEmpty {
-            subtitleOverlayManager.show(words: subtitleWords, style: subtitleStyle, accentColor: accentColor) { [weak player] in
+        if let subtitleStyle, !spokenWords.isEmpty {
+            subtitleOverlayManager.show(words: spokenWords, style: subtitleStyle, accentColor: accentColor) { [weak player] in
                 guard let player, player.isPlaying else { return nil }
                 return player.currentTime
             }
@@ -125,6 +127,7 @@ final class ElevenLabsTTSClient {
     func stopPlayback() {
         audioPlayer?.stop()
         audioPlayer = nil
+        spokenWords = []
         hideSubtitles()
     }
 }

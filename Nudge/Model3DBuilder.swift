@@ -33,7 +33,7 @@ nonisolated enum Model3DBuilder {
 
     cylinders, cones and lathes stand along y before turning. prefer rod and tube to turned cylinders, since two points are easier to get right than angles. edges are rounded for you.
 
-    the part name is what the person sees when they click it, so give a few short, plain names, and give every shape of one thing the same name, such as "front wheel" for its tyre, rim and spokes. make sure parts that should touch do touch. use at most 150 lines.
+    the part name is what the person sees when they click it, so give a few short, plain names, and give every shape of one thing the same name, such as "front wheel" for its tyre, rim and spokes. when the request names parts, use exactly those names. make sure parts that should touch do touch. use at most 150 lines.
     """
 
     /// What to ask for: a new model, or a changed version of one that is up.

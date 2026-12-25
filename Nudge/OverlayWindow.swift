@@ -232,6 +232,9 @@ struct CompanionCursorView: View {
                 .transition(.opacity)
             }
 
+            // The arrow marking what is being explained on Nudge's own windows
+            GuideMarkView(player: companionManager.guidePlayer, screenFrame: screenFrame, markerColor: cursorColor)
+
             // Welcome speech bubble (first launch only)
             if isCursorOnThisScreen && showWelcome && !welcomeText.isEmpty {
                 Text(welcomeText)
@@ -338,7 +341,7 @@ struct CompanionCursorView: View {
                 .shadow(color: cursorColor, radius: 8 + (buddyFlightScale - 1.0) * 20, x: 0, y: 0)
                 // Shrinks away as the loading ring takes its place
                 .scaleEffect(isCursorShowingLoadingRing ? 0.3 : buddyFlightScale)
-                .opacity(buddyIsVisibleOnThisScreen && !isCursorShowingLoadingRing && !companionManager.isCursorDrawing && (companionManager.voiceState == .idle || companionManager.voiceState == .responding) ? cursorOpacity : 0)
+                .opacity(buddyIsVisibleOnThisScreen && !isCursorShowingLoadingRing && !companionManager.isCursorDrawing && !companionManager.isGuidingPointer && (companionManager.voiceState == .idle || companionManager.voiceState == .responding) ? cursorOpacity : 0)
                 .animation(.easeOut(duration: 0.12), value: isCursorShowingLoadingRing)
                 .position(cursorPosition)
                 .animation(

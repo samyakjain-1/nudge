@@ -52,6 +52,69 @@ struct ChalkboardLayout {
 
     private static let sectionSpacing: CGFloat = 26
 
+    /// Where some words are written, to mark them. A whole piece of writing that
+    /// is named comes before the words found inside a longer one.
+    func frame(ofWords words: String, isWholeWritingOnly: Bool) -> CGRect? {
+        let writings: [(text: String, frame: CGRect, fontSize: CGFloat, alignment: TextAlignment)] = elements.compactMap { element in
+            guard case .writing(let text, let frame, let fontSize, _, let alignment) = element else { return nil }
+            return (text, frame, fontSize, alignment)
+        }
+        if let writing = writings.first(where: { GuideText.isSameName($0.text, words) }) {
+            return Self.frame(of: NSRange(location: 0, length: (writing.text as NSString).length), in: writing)
+        }
+        guard !isWholeWritingOnly else { return nil }
+        for writing in writings {
+            if let range = Self.range(ofWholeWords: words, in: writing.text) {
+                return Self.frame(of: range, in: writing)
+            }
+        }
+        if let writing = writings.first(where: { GuideText.isLooselySameName($0.text, words) }) {
+            return Self.frame(of: NSRange(location: 0, length: (writing.text as NSString).length), in: writing)
+        }
+        return nil
+    }
+
+    /// Where words are inside some writing, never as part of a longer word: "ai"
+    /// is not in "brain". A plural is still found.
+    private static func range(ofWholeWords words: String, in text: String) -> NSRange? {
+        let startsAfterAWord = words.first?.isLetter == true ? #"(?<![\p{L}\p{N}])"# : ""
+        let endsBeforeAWord = words.last?.isLetter == true ? #"(?=s?(?![\p{L}\p{N}]))"# : ""
+        let pattern = startsAfterAWord + NSRegularExpression.escapedPattern(for: words) + endsBeforeAWord
+        let range = (text as NSString).range(
+            of: pattern,
+            options: [.regularExpression, .caseInsensitive]
+        )
+        return range.location == NSNotFound ? nil : range
+    }
+
+    /// The part of a piece of writing that some of its characters take up.
+    private static func frame(
+        of characterRange: NSRange,
+        in writing: (text: String, frame: CGRect, fontSize: CGFloat, alignment: TextAlignment)
+    ) -> CGRect {
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = writing.alignment == .leading ? .left : .center
+        let textStorage = NSTextStorage(string: writing.text, attributes: [
+            .font: NSFont(name: fontName, size: writing.fontSize) ?? .systemFont(ofSize: writing.fontSize),
+            .paragraphStyle: paragraphStyle
+        ])
+        let layoutManager = NSLayoutManager()
+        let textContainer = NSTextContainer(size: CGSize(width: writing.frame.width, height: .greatestFiniteMagnitude))
+        textContainer.lineFragmentPadding = 0
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: characterRange, actualCharacterRange: nil)
+        // Words that wrap onto a second line are marked where they begin
+        var firstLineRange = NSRange()
+        layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: &firstLineRange)
+        let bounds = layoutManager.boundingRect(
+            forGlyphRange: NSIntersectionRange(glyphRange, firstLineRange),
+            in: textContainer
+        )
+        return bounds.offsetBy(dx: writing.frame.minX, dy: writing.frame.minY)
+    }
+
     /// How wide a piece of writing is, which can be less than the room it has.
     func writtenWidth(of element: ChalkboardElement) -> CGFloat {
         guard case .writing(let text, let frame, let fontSize, _, _) = element else { return 0 }

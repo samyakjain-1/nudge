@@ -56,6 +56,44 @@ final class Model3DWindowManager {
     private let maximumPartCount = 220
     private let windowSizes = [CGSize(width: 500, height: 450), CGSize(width: 400, height: 370)]
 
+    // MARK: - Marking parts
+
+    var isBuildingAny: Bool { openModels.contains(where: \.isBuilding) }
+
+    /// Where the middle of a named part is, in AppKit screen coordinates, as a
+    /// small square. The newest model is looked at first.
+    func screenFrame(ofPartNamed name: String, isExactOnly: Bool) -> CGRect? {
+        for model in openModels.reversed() {
+            let parts = model.stage.namedPartCenters()
+            guard let part = parts.first(where: { GuideText.isSameName($0.name, name) })
+                    ?? (isExactOnly ? nil : parts.first { GuideText.isLooselySameName($0.name, name) }) else { continue }
+            let projected = model.sceneView.projectPoint(SCNVector3(part.center.x, part.center.y, part.center.z))
+            let viewPoint = NSPoint(x: CGFloat(projected.x), y: CGFloat(projected.y))
+            let screenPoint = model.panel.convertPoint(toScreen: model.sceneView.convert(viewPoint, to: nil))
+            return CGRect(x: screenPoint.x - 22, y: screenPoint.y - 22, width: 44, height: 44)
+        }
+        return nil
+    }
+
+    /// The window of the model with this title.
+    func windowFrame(titled title: String) -> CGRect? {
+        openModels.last { GuideText.isLooselySameName($0.title, title) }?.panel.frame
+    }
+
+    /// Lights up the part being talked about. With nil, the part the user had
+    /// clicked is lit again.
+    func highlightGuidedPart(named name: String?) {
+        for model in openModels {
+            let partName = name.flatMap { name in
+                let partNames = model.stage.namedPartCenters().map(\.name)
+                return partNames.first { GuideText.isSameName($0, name) }
+                    ?? partNames.first { GuideText.isLooselySameName($0, name) }
+            }
+            model.state.guidedPartName = partName
+            model.stage.highlight(partName ?? model.state.selectedPartName)
+        }
+    }
+
     // MARK: - Showing
 
     /// Takes down the models the requests close, then builds or changes one for

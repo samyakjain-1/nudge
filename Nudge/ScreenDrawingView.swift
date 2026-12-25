@@ -207,7 +207,7 @@ extension ScreenDrawing {
 
 /// Builds strokes that look drawn by hand. Any wobble comes from the coordinates,
 /// so a mark looks the same every time the view redraws.
-private enum MarkerStrokes {
+enum MarkerStrokes {
     static func box(_ firstCorner: CGPoint, _ oppositeCorner: CGPoint) -> CGRect {
         CGRect(
             x: min(firstCorner.x, oppositeCorner.x),
@@ -239,7 +239,7 @@ private enum MarkerStrokes {
 
     /// Slightly more than one turn around, drifting outwards so the two ends
     /// cross instead of meeting exactly.
-    private static func loop(around box: CGRect) -> Path {
+    static func loop(around box: CGRect) -> Path {
         let bounds = loopBounds(around: box)
         let segmentCount = 56
         let startAngle = -2.4

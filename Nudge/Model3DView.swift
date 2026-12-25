@@ -202,6 +202,8 @@ final class Model3DWindowState: ObservableObject {
     /// Shown while the model is being built, or when it could not be.
     @Published var statusText: String?
     @Published var selectedPartName: String?
+    /// The part being talked about, which is not one the user clicked.
+    @Published var guidedPartName: String?
 
     init(title: String) {
         self.title = title
@@ -276,8 +278,8 @@ struct Model3DView: View {
 
     @ViewBuilder
     private var selectedPartLabel: some View {
-        if let selectedPartName = state.selectedPartName {
-            Text(selectedPartName)
+        if let namedPart = state.guidedPartName ?? state.selectedPartName {
+            Text(namedPart)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(DS.Colors.textPrimary)
                 .padding(.horizontal, 10)

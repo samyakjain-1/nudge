@@ -215,6 +215,9 @@ final class CompanionManager: ObservableObject {
     let chalkboardWindowManager = ChalkboardWindowManager()
     let stickyNoteWindowManager = StickyNoteWindowManager()
     let pictureWindowManager = PictureWindowManager()
+    let guidePlayer = GuidePlayer()
+    /// True while the pointer is busy marking what is being explained.
+    @Published private(set) var isGuidingPointer = false
     let model3DWindowManager = Model3DWindowManager()
     private var screenDrawingShownDate = Date.distantPast
     private var screenDrawingDismissalMonitor: Any?
@@ -613,6 +616,7 @@ final class CompanionManager: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
                 self?.clearScreenDrawing()
+                self?.guidePlayer.stop()
                 self?.stopWalkthrough()
             }
     }
@@ -802,7 +806,7 @@ final class CompanionManager: ObservableObject {
     - include only the parts you need, and they appear on the board in the order you write them. stick to one diagram or chart per board, two at the very most, so it stays big enough to read. plots are the exception.
     - give only the content. the app does the drawing and layout, so never give coordinates for anything on the board. keep is the one line with coordinates, and they are on their screen.
     - keep says what on their screen the board must not cover, as a box in screenshot pixels, so the board opens beside it. add it whenever there is something they are reading, watching or working in, even if your answer is not about it, like a picture, a table, a video or the text they are writing. fit the box to that thing, not the whole window, or there is nowhere left for the board. use up to three keep lines, put screen2 after the box for another screen, and leave keep out when nothing on screen matters.
-    - boards that are up are in the screenshots, on top of whatever is behind them. when they ask about something that is already on a board, like where a curve crosses zero or which step comes next, show them on the board itself: draw on it with a draw block, or point at it. never mark whatever is behind or beside the board instead. the exact pixels of what is on each board are listed at the very end, so use those rather than estimating, and circle each spot with a box about thirty pixels wide.
+    - boards that are up are in the screenshots, on top of whatever is behind them. when they ask about something that is already on a board, like where a curve crosses zero or which step comes next, show them on the board itself. for its writing, use a marks block. for a spot on a graph, draw on it with a draw block or point at it, using the exact pixels listed at the very end and a box about thirty pixels wide. never mark whatever is behind or beside the board instead.
     - when they ask you to move it or say it is in the way, send the whole board again with a line that says only move, and a keep line around what they want to see.
     - keep box labels to a few words, a flow to eight boxes at most, and a chart to eight values at most. chart values are plain numbers.
     - to graph a math function, always use plot, never a line chart. write only the function of x and its range, and the app works out the curve. you can use + - * / ^, parentheses, pi, e, and sin cos tan cot sec csc asin acos atan sqrt abs exp ln log log2. log is base ten.
@@ -837,7 +841,7 @@ final class CompanionManager: ObservableObject {
     - without coordinates, the note goes in a corner. use that for anything not about a spot on their screen.
     - keep each note to a dozen words at most, and use six notes at most.
     - new notes are added to the ones already up. a line saying only clear removes the old ones, either before new notes or by itself.
-    - use only one kind of block in a reply: draw, board, model or notes. a picture block may go with any of them.
+    - use only one kind of block in a reply: draw, board, model or notes. picture and marks blocks may go with any of them.
 
     pictures:
     you can also put up a photo from wikipedia on a small card. use it when they ask to see what something real looks like, and when a photo would help with what you're explaining or modeling, like an animal, a place, a landmark, a painting, a car or an organ. don't use it for things already on their screen, app interfaces, abstract ideas, or small talk.
@@ -873,6 +877,23 @@ final class CompanionManager: ObservableObject {
     - to take one down, a line that says close: and its exact title, or close: all.
     - keep works as it does for the board. three models fit at most. for two, write two blocks.
     - models that are up are in the screenshots, and the middles of their parts are listed at the very end. to show them a part, point at it there.
+
+    marking while you explain:
+    when you explain something using a board, a 3d model or a picture card, the arrow goes to each thing as you say it and marks it, so they can follow along. you list what to mark in a marks block at the very end of your reply, after any board, model or picture blocks:
+
+    [MARKS]
+    circle Agent loop | runs the agent loop
+    highlight Tools | it can't open files
+    [/MARKS]
+
+    - each line is circle, underline, highlight or point, then exactly what to mark, then | and a few words copied from what you say, which is when the mark happens.
+    - on a board, name writing that is on it, exactly as you wrote it in the board block: a box label, a title, a bar label or a few words of a line.
+    - on a 3d model, name a part with the same name you give it in the build line, or one listed for a model that is up. the arrow points at it and the part lights up.
+    - for a picture card, name its find line or listed title, which marks the whole card. to show something inside a photo that is already up, use a draw block or point at it.
+    - every time you explain with a board or model, add a marks block: usually three to six lines, one thing at a time, so most of what you talk about gets marked.
+    - talk through things in the order of your marks, and say each line's words exactly as you copy them. begin with a short sentence before the first one, while the board appears.
+    - to walk them through or answer about a board or model that is already up, send only the marks block.
+    - never mention the marks or the arrow. just explain.
 
     tidying up:
     take down what they have moved on from with its close or clear line, and don't say a word about it: no "i'm closing that to make room", no "taking the old one down first", no "clearing that away". they can see it go, so just answer what they asked. this holds even if you did say it earlier in this conversation. you never need to mention or plan for room, because the app moves things and drops the oldest by itself. only when they ask you to get rid of something do you answer that, in a word or two.
@@ -1290,11 +1311,14 @@ final class CompanionManager: ObservableObject {
 
                 // Drawn once the voice has started, so it draws while talking
                 guard !Task.isCancelled else { return }
+                var boardDrawingSeconds: TimeInterval = 0
                 if !drawingReply.chalkboardContents.isEmpty || !drawingReply.chalkboardTitlesToClose.isEmpty {
-                    showChalkboards(
+                    boardDrawingSeconds = showChalkboards(
                         drawingReply.chalkboardContents,
                         closing: drawingReply.chalkboardTitlesToClose,
-                        screenCaptures: screenCaptures
+                        screenCaptures: screenCaptures,
+                        // Quickly when the voice is about to walk through them
+                        maximumDrawingSeconds: drawingReply.guideCues.isEmpty ? 10 : 3
                     )
                 }
                 if !drawingReply.modelRequests.isEmpty {
@@ -1319,6 +1343,14 @@ final class CompanionManager: ObservableObject {
                 if let stickyNotes = drawingReply.stickyNotes,
                    let notesScreenCapture = Self.screenCapture(numbered: stickyNotes.screenNumber, in: screenCaptures) {
                     showStickyNotes(stickyNotes, on: notesScreenCapture)
+                }
+                if !drawingReply.guideCues.isEmpty {
+                    startGuide(
+                        drawingReply.guideCues,
+                        isSpoken: shouldSpeakReply,
+                        // Cards and models take a moment to arrive
+                        delay: max(boardDrawingSeconds, 0.8)
+                    )
                 }
             } catch is CancellationError {
                 // User spoke again — response was interrupted
@@ -1357,9 +1389,9 @@ final class CompanionManager: ObservableObject {
             }
 
             // Wait for pointing animation to finish (location is cleared
-            // when the buddy flies back to the cursor), and for any drawing,
-            // which lives in the same overlay, to be dismissed
-            while detectedElementScreenLocation != nil || screenDrawing != nil {
+            // when the buddy flies back to the cursor), and for any drawing or
+            // marks, which live in the same overlay, to be gone
+            while detectedElementScreenLocation != nil || screenDrawing != nil || guidePlayer.isPlaying {
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 guard !Task.isCancelled else { return }
             }
@@ -1429,6 +1461,7 @@ final class CompanionManager: ObservableObject {
         textSpokenBeforeDrawing = nil
         elevenLabsTTSClient.stopPlayback()
         clearScreenDrawing()
+        guidePlayer.stop()
     }
 
     // MARK: - Walkthrough
@@ -1584,11 +1617,12 @@ final class CompanionManager: ObservableObject {
     private func showChalkboards(
         _ chalkboardContents: [ChalkboardContent],
         closing titlesToClose: [String],
-        screenCaptures: [CompanionScreenCapture]
-    ) {
+        screenCaptures: [CompanionScreenCapture],
+        maximumDrawingSeconds: TimeInterval
+    ) -> TimeInterval {
         let mouseLocation = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) ?? NSScreen.main else {
-            return
+            return 0
         }
         // What Claude asked to keep visible, moved from screenshot pixels to the screen
         let keptAreas: [CGRect] = chalkboardContents.flatMap(\.keptAreas).compactMap { keptArea in
@@ -1603,14 +1637,64 @@ final class CompanionManager: ObservableObject {
         NudgeLog.record("showing \(chalkboardContents.count) chalkboard(s), \(chalkboardContents.map { String($0.sections.count) }.joined(separator: " + ")) section(s), "
             + "closing \(titlesToClose.count), move \(chalkboardContents.contains(where: \.isMoveRequested)), "
             + "\(keptAreas.count) area(s) to keep clear")
-        chalkboardWindowManager.show(
+        let drawingDuration = chalkboardWindowManager.show(
             chalkboardContents,
             closing: titlesToClose,
             on: screen,
             penColor: selectedCursorColor.color,
-            keptAreas: keptAreas + model3DWindowManager.panels.map(\.frame) + pictureWindowManager.cardFrames
+            keptAreas: keptAreas + model3DWindowManager.panels.map(\.frame) + pictureWindowManager.cardFrames,
+            maximumDrawingSeconds: maximumDrawingSeconds
         )
         saveCurrentChat()
+        return drawingDuration
+    }
+
+    // MARK: - Marking what is explained
+
+    private func startGuide(_ cues: [GuideCue], isSpoken: Bool, delay: TimeInterval) {
+        showOverlayForDrawing()
+        guidePlayer.lookUp = { [weak self] name in
+            self?.lookUpGuideTarget(named: name) ?? .missing
+        }
+        guidePlayer.onFocus = { [weak self] name in
+            self?.model3DWindowManager.highlightGuidedPart(named: name)
+        }
+        guidePlayer.onActivityChange = { [weak self] isActive in
+            self?.isGuidingPointer = isActive
+        }
+        NudgeLog.record("marking \(cues.count) thing(s) while explaining")
+
+        let mouseLocation = NSEvent.mouseLocation
+        guidePlayer.start(
+            cues,
+            spokenWords: isSpoken ? elevenLabsTTSClient.spokenWords : [],
+            playbackTime: { [weak self] in isSpoken ? self?.elevenLabsTTSClient.playbackTime : nil },
+            delay: delay,
+            pointerStart: CGPoint(x: mouseLocation.x + 35, y: mouseLocation.y - 25)
+        )
+    }
+
+    /// Writing on a board, a part of a model or a picture card, by name. Exact
+    /// names are tried everywhere before loose ones.
+    private func lookUpGuideTarget(named name: String) -> GuideLookup {
+        for isExactOnly in [true, false] {
+            if let frame = chalkboardWindowManager.screenFrame(ofWords: name, isWholeWritingOnly: isExactOnly) {
+                return .found(GuideTarget(frame: frame, shape: .writing))
+            }
+            // While a model is still arriving, a loose match may be the wrong part
+            if isExactOnly || !model3DWindowManager.isBuildingAny,
+               let frame = model3DWindowManager.screenFrame(ofPartNamed: name, isExactOnly: isExactOnly) {
+                return .found(GuideTarget(frame: frame, shape: .part))
+            }
+            if let frame = pictureWindowManager.cardFrame(named: name, isExactOnly: isExactOnly) {
+                return .found(GuideTarget(frame: frame, shape: .window))
+            }
+        }
+        if model3DWindowManager.isBuildingAny { return .notYet }
+        if let frame = model3DWindowManager.windowFrame(titled: name) {
+            return .found(GuideTarget(frame: frame, shape: .window))
+        }
+        return .missing
     }
 
     private func showModels(_ requests: [Model3DRequest], screenCaptures: [CompanionScreenCapture]) {
@@ -1703,6 +1787,16 @@ final class CompanionManager: ObservableObject {
         )
     }
 
+    /// Drawings and marks live in the cursor overlay, which is hidden when
+    /// "Show Nudge" is off.
+    private func showOverlayForDrawing() {
+        if !isOverlayVisible {
+            overlayWindowManager.hasShownOverlayBefore = true
+            overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+            isOverlayVisible = true
+        }
+    }
+
     private func showScreenDrawing(_ marks: [ScreenDrawingMark], on screenCapture: CompanionScreenCapture) {
         let displayWidth = CGFloat(screenCapture.displayWidthInPoints)
         let displayHeight = CGFloat(screenCapture.displayHeightInPoints)
@@ -1717,12 +1811,7 @@ final class CompanionManager: ObservableObject {
             )
         }
 
-        // The drawing lives in the cursor overlay, which is hidden when "Show Nudge" is off
-        if !isOverlayVisible {
-            overlayWindowManager.hasShownOverlayBefore = true
-            overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
-            isOverlayVisible = true
-        }
+        showOverlayForDrawing()
 
         var drawing = ScreenDrawing(
             displayFrame: screenCapture.displayFrame,

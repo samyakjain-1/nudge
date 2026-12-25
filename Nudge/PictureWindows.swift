@@ -114,6 +114,13 @@ final class PictureWindowManager {
         cardFrames.filter { frame in points.contains { frame.contains($0) } }
     }
 
+    /// The card showing this, by its title or what was looked up.
+    func cardFrame(named name: String, isExactOnly: Bool) -> CGRect? {
+        let matches = isExactOnly ? GuideText.isSameName : GuideText.isLooselySameName
+        return openCards.last { matches($0.card.title, name) || matches($0.card.searchWords, name) }
+            .map { cardFrame(of: $0.panel) }
+    }
+
     /// Which pictures are up and where, for the system prompt. Nil when none are.
     func descriptionForClaude(in screenCaptures: [CompanionScreenCapture]) -> String? {
         guard !openCards.isEmpty else { return nil }
