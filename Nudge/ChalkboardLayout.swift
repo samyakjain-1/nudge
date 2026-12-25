@@ -174,6 +174,10 @@ struct ChalkboardLayout {
         var graphs: [Graph] = []
         /// The top of the next section.
         var cursorY: CGFloat = 0
+        /// The words already written on arrows, which later ones stay clear of.
+        var arrowLabelFrames: [CGRect] = []
+        /// The middles of the curves those words are beside.
+        var labelledArrowMiddles: [CGPoint] = []
 
         // MARK: Writing
 
@@ -222,6 +226,12 @@ struct ChalkboardLayout {
 
         // MARK: Flowchart
 
+        /// Where an arrow's words go. Arrows that meet at one box run together
+        /// there, so their words are kept at the ends that are apart.
+        enum ArrowLabelPlace {
+            case underSource, aboveTarget, besideArrow
+        }
+
         /// Boxes in rows, each below everything that points to it.
         mutating func addFlowchart(nodes: [ChalkboardContent.FlowNode], links: [ChalkboardContent.FlowLink]) {
             let indexByIdentifier = Dictionary(
@@ -238,18 +248,53 @@ struct ChalkboardLayout {
             let rowByNode = Self.rows(nodeCount: nodes.count, edges: edges.map { ($0.from, $0.to) })
             let rowCount = (rowByNode.max() ?? 0) + 1
             let nodesByRow = (0..<rowCount).map { row in nodes.indices.filter { rowByNode[$0] == row } }
-            let busiestRowCount = nodesByRow.map(\.count).max() ?? 1
 
             let horizontalGap: CGFloat = 26
             // Room is kept on the right for arrows that loop back up
             let usableWidth = width - 50
-            let boxWidth = min(230, (usableWidth - horizontalGap * CGFloat(busiestRowCount - 1)) / CGFloat(busiestRowCount))
-            let hasLinkLabels = edges.contains { $0.label != nil }
-            let rowGap: CGFloat = hasLinkLabels ? 58 : 44
+            let boxWidthByRow = nodesByRow.map { rowNodes in
+                min(230, (usableWidth - horizontalGap * CGFloat(rowNodes.count - 1)) / CGFloat(max(1, rowNodes.count)))
+            }
+
+            let downwardEdges = edges.filter { rowByNode[$0.to] > rowByNode[$0.from] }
+            func labelPlace(from: Int, to: Int) -> ArrowLabelPlace {
+                guard rowByNode[to] > rowByNode[from] else { return .besideArrow }
+                let arrowsIntoTarget = downwardEdges.filter { $0.to == to }.count
+                let arrowsOutOfSource = downwardEdges.filter { $0.from == from }.count
+                if arrowsIntoTarget > 1 && arrowsOutOfSource == 1 { return .underSource }
+                if arrowsOutOfSource > 1 && arrowsIntoTarget == 1 { return .aboveTarget }
+                return .besideArrow
+            }
+
+            // The room each row needs under or over its boxes for arrows' words
+            var roomUnderRow = Array(repeating: CGFloat(0), count: rowCount)
+            var roomOverRow = Array(repeating: CGFloat(0), count: rowCount)
+            var hasWordsBesideArrows = false
+            for edge in edges {
+                guard let label = edge.label else { continue }
+                func labelHeight(inRow row: Int) -> CGFloat {
+                    measure(label, fontSize: 16, maximumWidth: boxWidthByRow[row]).height
+                }
+                switch labelPlace(from: edge.from, to: edge.to) {
+                case .underSource:
+                    let row = rowByNode[edge.from]
+                    roomUnderRow[row] = max(roomUnderRow[row], labelHeight(inRow: row))
+                case .aboveTarget:
+                    let row = rowByNode[edge.to]
+                    roomOverRow[row] = max(roomOverRow[row], labelHeight(inRow: row))
+                case .besideArrow:
+                    hasWordsBesideArrows = true
+                }
+            }
+            let plainRowGap: CGFloat = hasWordsBesideArrows ? 58 : 44
+            arrowLabelFrames = []
+            labelledArrowMiddles = []
 
             var boxFrames = Array(repeating: CGRect.zero, count: nodes.count)
             var rowTop = cursorY
-            for rowNodes in nodesByRow {
+            var bottomOfLastRow = cursorY
+            for (row, rowNodes) in nodesByRow.enumerated() {
+                let boxWidth = boxWidthByRow[row]
                 let labelSizes = rowNodes.map { measure(nodes[$0].label, fontSize: 19, maximumWidth: boxWidth - 18) }
                 let boxHeight = max(46, (labelSizes.map(\.height).max() ?? 0) + 18)
                 let rowWidth = boxWidth * CGFloat(rowNodes.count) + horizontalGap * CGFloat(rowNodes.count - 1)
@@ -262,7 +307,9 @@ struct ChalkboardLayout {
                         height: boxHeight
                     )
                 }
-                rowTop += boxHeight + rowGap
+                bottomOfLastRow = rowTop + boxHeight
+                let roomForWords = roomUnderRow[row] + (row + 1 < rowCount ? roomOverRow[row + 1] : 0)
+                rowTop = bottomOfLastRow + max(plainRowGap, roomForWords > 0 ? roomForWords + 44 : 0)
             }
 
             // Drawn row by row, each box followed by the arrows leaving it
@@ -270,6 +317,7 @@ struct ChalkboardLayout {
                 let boxFrame = boxFrames[nodeIndex]
                 stroke(ChalkStrokes.box(boxFrame))
 
+                let boxWidth = boxFrame.width
                 let labelSize = measure(nodes[nodeIndex].label, fontSize: 19, maximumWidth: boxWidth - 18)
                 write(
                     nodes[nodeIndex].label,
@@ -278,22 +326,36 @@ struct ChalkboardLayout {
                 )
 
                 for edge in edges where edge.from == nodeIndex {
-                    addArrow(from: boxFrames[edge.from], to: boxFrames[edge.to], label: edge.label)
+                    let place = labelPlace(from: edge.from, to: edge.to)
+                    addArrow(
+                        from: boxFrames[edge.from],
+                        to: boxFrames[edge.to],
+                        label: edge.label,
+                        labelPlace: place,
+                        roomForLabel: place == .underSource ? roomUnderRow[rowByNode[edge.from]]
+                            : place == .aboveTarget ? roomOverRow[rowByNode[edge.to]] : 0
+                    )
                 }
             }
 
-            cursorY = rowTop - rowGap + ChalkboardLayout.sectionSpacing
+            cursorY = bottomOfLastRow + ChalkboardLayout.sectionSpacing
         }
 
-        private mutating func addArrow(from source: CGRect, to target: CGRect, label: String?) {
+        private mutating func addArrow(
+            from source: CGRect,
+            to target: CGRect,
+            label: String?,
+            labelPlace: ArrowLabelPlace,
+            roomForLabel: CGFloat
+        ) {
             let start: CGPoint
             let end: CGPoint
             let controlPoint: CGPoint
 
             if target.minY > source.maxY {
                 // Down to a lower row
-                start = CGPoint(x: source.midX, y: source.maxY + 3)
-                end = CGPoint(x: target.midX, y: target.minY - 4)
+                start = CGPoint(x: source.midX, y: source.maxY + 3 + (labelPlace == .underSource ? roomForLabel : 0))
+                end = CGPoint(x: target.midX, y: target.minY - 4 - (labelPlace == .aboveTarget ? roomForLabel : 0))
                 controlPoint = CGPoint(x: (start.x + end.x) / 2 + 4, y: (start.y + end.y) / 2)
             } else if abs(target.minY - source.minY) < 1 {
                 // Across the same row
@@ -310,21 +372,48 @@ struct ChalkboardLayout {
 
             stroke(ChalkStrokes.arrow(from: start, to: end, controlPoint: controlPoint), chalkColor: .blue)
 
-            if let label {
-                // Beside the middle of the curve
-                let middle = CGPoint(
-                    x: 0.25 * start.x + 0.5 * controlPoint.x + 0.25 * end.x,
-                    y: 0.25 * start.y + 0.5 * controlPoint.y + 0.25 * end.y
-                )
+            guard let label else { return }
+            switch labelPlace {
+            case .underSource, .aboveTarget:
+                let box = labelPlace == .underSource ? source : target
+                let height = measure(label, fontSize: 16, maximumWidth: box.width).height
+                let labelY = labelPlace == .underSource ? box.maxY + 2 : box.minY - height - 2
+                let frame = CGRect(x: box.minX, y: labelY, width: box.width, height: height)
+                arrowLabelFrames.append(frame)
+                write(label, in: frame, fontSize: 16, chalkColor: .yellow)
+            case .besideArrow:
                 let size = measure(label, fontSize: 16, maximumWidth: 150)
                 let isAcrossARow = abs(target.minY - source.minY) < 1
                 // An arrow heading left is labelled on its left, away from its neighbours
                 let isHeadingLeft = end.x < start.x - 20 && target.minY > source.maxY
-                let besideX = isHeadingLeft ? middle.x - size.width - 8 : middle.x + 10
-                let labelOrigin = isAcrossARow
-                    ? CGPoint(x: middle.x - size.width / 2, y: middle.y - size.height - 2)
-                    : CGPoint(x: max(0, min(width - size.width, besideX)), y: middle.y - size.height / 2)
-                write(label, in: CGRect(origin: labelOrigin, size: size), fontSize: 16, chalkColor: .yellow, alignment: .leading)
+
+                // Beside the middle of the curve, or further along it where the
+                // middle already has words, as where two arrows cross
+                func point(along distance: CGFloat) -> CGPoint {
+                    CGPoint(
+                        x: (1 - distance) * (1 - distance) * start.x + 2 * (1 - distance) * distance * controlPoint.x + distance * distance * end.x,
+                        y: (1 - distance) * (1 - distance) * start.y + 2 * (1 - distance) * distance * controlPoint.y + distance * distance * end.y
+                    )
+                }
+                let middle = point(along: 0.5)
+                let isMiddleShared = labelledArrowMiddles.contains { hypot($0.x - middle.x, $0.y - middle.y) < 30 }
+                labelledArrowMiddles.append(middle)
+                let distances: [CGFloat] = isMiddleShared ? [0.22, 0.78, 0.5] : [0.5, 0.25, 0.75]
+                let candidates: [CGRect] = distances.flatMap { distance in
+                    let point = point(along: distance)
+                    if isAcrossARow {
+                        return [CGRect(origin: CGPoint(x: point.x - size.width / 2, y: point.y - size.height - 2), size: size)]
+                    }
+                    let besideXs = [point.x - size.width - 8, point.x + 10]
+                    return (isHeadingLeft ? besideXs : besideXs.reversed()).map { besideX in
+                        CGRect(origin: CGPoint(x: max(0, min(width - size.width, besideX)), y: point.y - size.height / 2), size: size)
+                    }
+                }
+                let frame = candidates.first { candidate in
+                    !arrowLabelFrames.contains { $0.intersects(candidate) }
+                } ?? candidates[0]
+                arrowLabelFrames.append(frame)
+                write(label, in: frame, fontSize: 16, chalkColor: .yellow, alignment: .leading)
             }
         }
 
