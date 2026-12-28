@@ -197,6 +197,7 @@ final class DockPreviewController {
             }
             if Date().timeIntervalSince(startDate) >= hoverDurationToOpen {
                 hideRing()
+                TrackpadTap.ringFilled()
                 state = .showing(hoveredApp)
                 present(hoveredApp)
             }

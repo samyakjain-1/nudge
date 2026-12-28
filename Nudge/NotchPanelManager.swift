@@ -701,6 +701,7 @@ final class NotchPanelManager: NSObject {
 
                 if Date().timeIntervalSince(hoverStartDate) >= self.hoverDurationToOpen {
                     self.cancelHoverLoading()
+                    TrackpadTap.ringFilled()
                     self.showPanel()
                 } else {
                     self.loadingRingWindow.followPointer()
