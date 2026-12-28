@@ -28,7 +28,13 @@ enum CompanionScreenCaptureUtility {
     /// whether the user's cursor is on that screen. This gives the AI
     /// full context across multiple monitors.
     /// - Parameter visibleOwnWindows: Windows of this app that the AI should see too.
+    /// - Throws: `PasswordBeingTypedError`, without capturing, while a password is being typed.
     static func captureAllScreensAsJPEG(visibleOwnWindows: [NSWindow] = []) async throws -> [CompanionScreenCapture] {
+        // Checked here so that nothing which takes a screenshot can skip it
+        if let appName = PasswordProtection.nameOfAppTakingAPassword() {
+            throw PasswordBeingTypedError(appName: appName)
+        }
+
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
 
         guard !content.displays.isEmpty else {
@@ -46,6 +52,10 @@ enum CompanionScreenCaptureUtility {
         let ownAppWindows = content.windows.filter { window in
             window.owningApplication?.bundleIdentifier == ownBundleIdentifier
                 && !visibleOwnWindowIDs.contains(window.windowID)
+        }
+        // A password manager is never shown to the AI, whatever it has open
+        let passwordManagerWindows = content.windows.filter { window in
+            PasswordProtection.isPasswordManager(bundleIdentifier: window.owningApplication?.bundleIdentifier)
         }
 
         // Build a lookup from display ID to NSScreen so we can use AppKit-coordinate
@@ -82,7 +92,7 @@ enum CompanionScreenCaptureUtility {
                           width: CGFloat(display.width), height: CGFloat(display.height))
             let isCursorScreen = displayFrame.contains(mouseLocation)
 
-            let filter = SCContentFilter(display: display, excludingWindows: ownAppWindows)
+            let filter = SCContentFilter(display: display, excludingWindows: ownAppWindows + passwordManagerWindows)
 
             let configuration = SCStreamConfiguration()
             let maxDimension = 1280
@@ -105,13 +115,23 @@ enum CompanionScreenCaptureUtility {
                 continue
             }
 
-            let screenLabel: String
+            var screenLabel: String
             if sortedDisplays.count == 1 {
                 screenLabel = "user's screen (cursor is here)"
             } else if isCursorScreen {
                 screenLabel = "screen \(displayIndex + 1) of \(sortedDisplays.count) — cursor is on this screen (primary focus)"
             } else {
                 screenLabel = "screen \(displayIndex + 1) of \(sortedDisplays.count) — secondary screen"
+            }
+
+            // Told apart from the small helper windows these apps keep about,
+            // so Claude only hears of one the user can see
+            let isHidingPasswordManager = passwordManagerWindows.contains { window in
+                window.windowLayer == 0 && window.frame.width > 200 && window.frame.height > 150
+                    && window.frame.intersects(display.frame)
+            }
+            if isHidingPasswordManager {
+                screenLabel += " — their password manager is open here and is left out of the screenshot on purpose, so don't guess what it shows"
             }
 
             capturedScreens.append(CompanionScreenCapture(

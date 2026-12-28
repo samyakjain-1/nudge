@@ -38,6 +38,7 @@ You need an Apple silicon Mac on macOS 14.2 or later, Xcode 16 or later, and an 
 
 - Your speech is turned into text on your Mac, so the audio is never uploaded.
 - When you ask something, your question, recent messages, screenshots of your displays, and the names and positions of the front app's controls go to Anthropic. Replies are spoken on your Mac. When a picture is put up, the name being looked up goes to Wikipedia.
+- While you type a password, no screenshot is taken and only your words are sent. Password managers are left out of every screenshot.
 - Your API key is stored in your Mac's Keychain. Nudge has no server of its own.
 
 ## More

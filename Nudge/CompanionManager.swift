@@ -1464,12 +1464,23 @@ final class CompanionManager: ObservableObject {
     - don't mention the list to the user.
     """
 
+    /// Added when a password is being typed, so Claude knows why it sees nothing.
+    private static func noScreenshotPromptAddition(appName: String) -> String {
+        """
+
+
+        no screenshot this time: a password is being typed in \(appName), so you are not shown the screen. answer from what they said. don't point at, draw on or mark anything on their screen, and don't guess what is on it. if their question needs the screen, say in a sentence that you don't look while a password is being typed, and to ask again once they're out of the password box. if nothing is asking them for a password, then \(appName) or another app has left secure keyboard input on, which lasts until it is turned off there or that app is quit. in a walkthrough, ask them to type the password, press return and then tap next, with no click line.
+        """
+    }
+
     // MARK: - Front App Controls
 
     private func startReadingFrontWindowControls() -> Task<[FrontWindowControl], Never> {
         // Nudge's own windows are left out of the screenshot, so leave them out here too
         guard let frontApplication = NSWorkspace.shared.frontmostApplication,
-              frontApplication.bundleIdentifier != Bundle.main.bundleIdentifier else {
+              frontApplication.bundleIdentifier != Bundle.main.bundleIdentifier,
+              // Its buttons and links name the accounts kept in it
+              !PasswordProtection.isPasswordManager(bundleIdentifier: frontApplication.bundleIdentifier) else {
             return Task { [] }
         }
         let processIdentifier = frontApplication.processIdentifier
@@ -1556,10 +1567,18 @@ final class CompanionManager: ObservableObject {
 
             do {
                 // Capture all connected screens so the AI has full context
-                let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG(
-                    visibleOwnWindows: chalkboardWindowManager.panels + stickyNoteWindowManager.panels
-                        + model3DWindowManager.panels + pictureWindowManager.panels
-                )
+                // While a password is being typed, only the words are sent
+                var screenCaptures: [CompanionScreenCapture] = []
+                var passwordAppName: String?
+                do {
+                    screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG(
+                        visibleOwnWindows: chalkboardWindowManager.panels + stickyNoteWindowManager.panels
+                            + model3DWindowManager.panels + pictureWindowManager.panels
+                    )
+                } catch let passwordError as PasswordBeingTypedError {
+                    passwordAppName = passwordError.appName
+                    NudgeLog.record("no screenshot: a password is being typed")
+                }
 
                 guard !Task.isCancelled else { return }
                 NudgeLog.record("captured \(screenCaptures.count) screen(s), sending to Claude")
@@ -1652,6 +1671,9 @@ final class CompanionManager: ObservableObject {
                 // Last, so it wins over everything about how long to answer
                 if let tourPromptAddition {
                     systemPrompt += tourPromptAddition
+                }
+                if let passwordAppName {
+                    systemPrompt += Self.noScreenshotPromptAddition(appName: passwordAppName)
                 }
 
                 // Pass conversation history so Claude remembers prior exchanges
