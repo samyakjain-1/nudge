@@ -293,6 +293,7 @@ final class CompanionManager: ObservableObject {
     let stickyNoteWindowManager = StickyNoteWindowManager()
     let pictureWindowManager = PictureWindowManager()
     let guidePlayer = GuidePlayer()
+    private let explanationProgressFollower = ExplanationProgressFollower()
     /// The line the pointer traces while the push-to-talk keys are held.
     let screenTraceRecorder = ScreenTraceRecorder()
     /// True while the pointer is busy marking what is being explained.
@@ -1854,6 +1855,7 @@ final class CompanionManager: ObservableObject {
                     }
                 } else {
                     var boardDrawingSeconds: TimeInterval = 0
+                    var explainedProgresses: [ExplanationProgress] = []
                     if !drawingReply.chalkboardContents.isEmpty || !drawingReply.chalkboardTitlesToClose.isEmpty {
                         boardDrawingSeconds = showChalkboards(
                             drawingReply.chalkboardContents,
@@ -1862,9 +1864,10 @@ final class CompanionManager: ObservableObject {
                             // Quickly when the voice is about to walk through them
                             maximumDrawingSeconds: drawingReply.guideCues.isEmpty ? 10 : 3
                         )
+                        explainedProgresses += chalkboardWindowManager.progressesOfBoardsLastShown
                     }
                     if !drawingReply.modelRequests.isEmpty {
-                        showModels(drawingReply.modelRequests, screenCaptures: screenCaptures)
+                        explainedProgresses += showModels(drawingReply.modelRequests, screenCaptures: screenCaptures)
                     }
                     // After the boards and models, which they keep clear of
                     if let pictureRequest = drawingReply.pictureRequest {
@@ -1902,6 +1905,9 @@ final class CompanionManager: ObservableObject {
                             // Cards and models take a moment to arrive
                             delay: max(boardDrawingSeconds, 0.8)
                         )
+                    }
+                    if shouldSpeakReply && !hasUserStoppedSpeech {
+                        followExplanation(of: explainedProgresses, markedBy: drawingReply.guideCues, saying: spokenText)
                     }
                 }
             } catch is CancellationError {
@@ -2055,6 +2061,7 @@ final class CompanionManager: ObservableObject {
         isSpeakingReply = false
         clearScreenDrawing()
         guidePlayer.stop()
+        explanationProgressFollower.stop()
     }
 
     /// The voice does not say when it finishes, so the notch looks until it has.
@@ -2080,6 +2087,7 @@ final class CompanionManager: ObservableObject {
         isSpeakingReply = false
         // Marks are timed to the voice, and would carry on without it
         guidePlayer.stop()
+        explanationProgressFollower.stop()
         if voiceState == .responding {
             voiceState = .idle
         }
@@ -2358,6 +2366,31 @@ final class CompanionManager: ObservableObject {
 
     // MARK: - Marking what is explained
 
+    /// Fills a line on each window being explained as the voice goes: the boards
+    /// and models this reply put up or, with none, the ones it marks.
+    private func followExplanation(
+        of shownProgresses: [ExplanationProgress],
+        markedBy cues: [GuideCue],
+        saying spokenText: String
+    ) {
+        var progresses = shownProgresses
+        if progresses.isEmpty {
+            let markedPoints: [CGPoint] = cues.compactMap { cue in
+                guard case .found(let target) = lookUpGuideTarget(named: cue.target) else { return nil }
+                return CGPoint(x: target.frame.midX, y: target.frame.midY)
+            }
+            progresses = chalkboardWindowManager.progresses(ofBoardsContaining: markedPoints)
+                + model3DWindowManager.progresses(ofModelsContaining: markedPoints)
+        }
+        explanationProgressFollower.start(
+            progresses,
+            color: selectedCursorColor.color,
+            totalWordCount: spokenText.split(whereSeparator: \.isWhitespace).count,
+            spokenWords: { [weak self] in self?.voicePlayer.spokenWords ?? [] },
+            playbackTime: { [weak self] in self?.voicePlayer.playbackTime }
+        )
+    }
+
     private func startGuide(_ cues: [GuideCue], isSpoken: Bool, delay: TimeInterval) {
         showOverlayForDrawing()
         guidePlayer.lookUp = { [weak self] name in
@@ -2405,10 +2438,10 @@ final class CompanionManager: ObservableObject {
         return .missing
     }
 
-    private func showModels(_ requests: [Model3DRequest], screenCaptures: [CompanionScreenCapture]) {
+    private func showModels(_ requests: [Model3DRequest], screenCaptures: [CompanionScreenCapture]) -> [ExplanationProgress] {
         let mouseLocation = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) ?? NSScreen.main else {
-            return
+            return []
         }
         let keptAreas: [CGRect] = requests.flatMap(\.keptAreas).compactMap { keptArea in
             guard let capture = Self.screenCapture(numbered: keptArea.screenNumber, in: screenCaptures) else { return nil }
@@ -2429,7 +2462,7 @@ final class CompanionManager: ObservableObject {
             model3DWindowManager.restore(savedText: savedText, on: screen, otherFrames: otherWindowFrames)
             return true
         }
-        model3DWindowManager.show(requests, on: screen, keptAreas: keptAreas, otherFrames: otherWindowFrames)
+        return model3DWindowManager.show(requests, on: screen, keptAreas: keptAreas, otherFrames: otherWindowFrames)
         saveCurrentChat()
     }
 

@@ -78,6 +78,8 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 
 **Marking While Explaining**: A reply can end with a `[MARKS]` block, with any other block or alone, of `circle|underline|highlight|point target | words that are said` lines. The target is writing on a board, a part of a 3D model (the prompt asks for the same names in the build line) or a picture card's find line or title; `lookUpGuideTarget` tries exact names everywhere before loose ones. `GuidePlayer` shows one mark at a time when the voice reaches its words (the word times are estimates, see Speaking), stays at least 1.3s, waits for parts still being built, and steps every 3s for typed replies or the fallback voice. `GuideMarkView` draws it with the arrow pointer in the cursor overlay without dimming (highlighter marks are always yellow), reading the target's position live so it follows dragged windows and turned models. Parts are pointed at and lit up without changing which part the user clicked. Boards that will be marked are drawn in about 3s instead of 10. Esc, a new request or closing the window ends it.
 
+**Explanation Progress**: While a reply is spoken, the boards and models it put up or changed (or, with none, the ones it marks) show a thin line in the arrow color that fills with the voice: along a board's bottom margin and under a model's title. It goes by words said out of all the words being said, since the speech's length is not known until it has all been made (`ExplanationProgressFollower`). Esc or a new request removes it. Typed replies and the fallback voice have none.
+
 **Sticky Notes**: A `[NOTES]…[/NOTES]` block puts up paper notes, one small floating panel each (shared helpers in `FloatingWindowSupport`). Claude decides when to use them, for things the user will need again after the reply (shortcuts, steps, values, deadlines); the user is not asked. Claude gives the box a note is about; `StickyNotePlacement` puts the note beside it without covering it or other notes, or in a corner when there is no box. Notes stay until closed (close button, or Esc after clicking one), add to those already up unless the block says `clear`, and are capped at eight.
 
 **Walkthroughs**: When the user asks to be guided through something, Claude ends each reply with a `[STEP]` block: one step, with the box to click (`click`), or `done`. The app circles the box, and a click inside it (global mouse monitor, 8 points of tolerance) waits until the front window's controls read the same twice (4s at most), then sends a new screenshot by itself as "I clicked it."; `Walkthrough.descriptionForClaude` tells Claude which step that was. The same title again means the step is not done. Steps without a `click` line (typing, anything hard to undo) wait for Next. Clicks stop moving on after 15 requests in a row or 3 clicks that did not finish a step, until the user presses Next or speaks. During a walkthrough the closed notch shows the step number, Next and Stop, and hovering doesn't open the panel (clicking does); Home shows the step's title. Esc, Stop, saying "stop" or leaving the chat ends it. A click elsewhere or a scroll clears the circle but not the step. The log gets step numbers only.
@@ -97,7 +99,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | File | Lines | Purpose |
 |------|-------|---------|
 | `NudgeApp.swift` | ~76 | App entry point. Uses `@NSApplicationDelegateAdaptor` with `CompanionAppDelegate` which creates `NotchPanelManager` and starts `CompanionManager`. No main window — the app lives entirely at the notch. |
-| `CompanionManager.swift` | ~2846 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, the spoken voice, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
+| `CompanionManager.swift` | ~2879 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, the spoken voice, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
 | `FunctionPlot.swift` | ~422 | Reads a `plot:` line, evaluates the function and cuts its curve into the pieces that fit on a graph. |
 | `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
 | `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
@@ -130,12 +132,13 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `GuideMarkView.swift` | ~107 | Draws the current mark on Nudge's windows with the arrow pointer. |
 | `APISpend.swift` | ~138 | What each request used and cost, and the month's total and budget. |
 | `APISpendCard.swift` | ~83 | The spending card in Settings. |
+| `ExplanationProgress.swift` | ~95 | The line on a board or model that fills as the voice explains it. |
 | `ChalkboardContent.swift` | ~320 | What goes on the chalkboard and the parser for the `[BOARD]` block. |
 | `ChalkboardLayout.swift` | ~1056 | Positions the chalk strokes and writing: flowchart rows, tables, bar and line charts. |
 | `ChalkboardPlacement.swift` | ~269 | Where the chalkboards open so they stay clear of what the user is looking at and of each other. |
 | `BoardStyle.swift` | ~68 | The boards' chalk and paper looks, and the paper grid. |
 | `SketchShape.swift` | ~122 | One line of a board's freehand drawing: the parser for its shapes and labels. |
-| `ChalkboardWindow.swift` | ~590 | The chalkboard panels, which boards a reply opens, updates or replaces, and their SwiftUI view. |
+| `ChalkboardWindow.swift` | ~615 | The chalkboard panels, which boards a reply opens, updates or replaces, and their SwiftUI view. |
 | `FloatingWindowSupport.swift` | ~98 | The non-activating floating panel, first-click hosting view and window drag area used by the chalkboard and sticky notes. |
 | `Walkthrough.swift` | ~188 | The `[STEP]` block parser, the walkthrough under way and when a click moves it on. |
 | `PasteCard.swift` | ~374 | The card with text from a walkthrough step or a reply, and pasting it without losing the clipboard. |
@@ -147,8 +150,8 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `StickyNoteWindows.swift` | ~144 | Sticky note panels and their SwiftUI view. |
 | `Model3DContent.swift` | ~253 | The `[MODEL]` block parser and the one-line-per-shape format of a model's parts. |
 | `Model3DGeometry.swift` | ~485 | Turns a part into SceneKit geometry: rounded shapes, tubes, outlines, gears, springs and math surfaces. |
-| `Model3DView.swift` | ~290 | The lit scene, camera and highlighting, and the window's SwiftUI view. |
-| `Model3DWindow.swift` | ~328 | The 3D model panels: opening, building part by part, changing, closing and what Claude is told about them. |
+| `Model3DView.swift` | ~297 | The lit scene, camera and highlighting, and the window's SwiftUI view. |
+| `Model3DWindow.swift` | ~339 | The 3D model panels: opening, building part by part, changing, closing and what Claude is told about them. |
 | `Model3DBuilder.swift` | ~51 | The model and instructions that write a 3D model's parts. |
 | `CompanionScreenCaptureUtility.swift` | ~136 | Multi-monitor screenshot capture using ScreenCaptureKit. Returns labeled image data for each connected display. |
 | `BuddyDictationManager.swift` | ~765 | Push-to-talk voice pipeline. Handles microphone capture via `AVAudioEngine`, provider-aware permission checks, keyboard dictation sessions, transcript finalization, shortcut parsing, contextual keyterms, and live audio-level reporting for waveform feedback. |

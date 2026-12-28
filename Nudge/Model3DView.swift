@@ -204,6 +204,7 @@ final class Model3DWindowState: ObservableObject {
     @Published var selectedPartName: String?
     /// The part being talked about, which is not one the user clicked.
     @Published var guidedPartName: String?
+    let explanationProgress = ExplanationProgress()
 
     init(title: String) {
         self.title = title
@@ -260,6 +261,10 @@ struct Model3DView: View {
             .padding(.horizontal, 12)
         }
         .frame(height: 42)
+        .overlay(alignment: .bottom) {
+            ExplanationProgressLine(progress: state.explanationProgress, trackColor: Color.white.opacity(0.12))
+                .padding(.horizontal, 12)
+        }
     }
 
     private var closeButton: some View {

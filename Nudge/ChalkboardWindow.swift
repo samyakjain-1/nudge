@@ -27,6 +27,7 @@ final class ChalkboardWindowManager {
         /// What is on the board, and its size before scaling.
         var layout: ChalkboardLayout?
         var boardSize: CGSize = .zero
+        let explanationProgress = ExplanationProgress()
 
         var hasBeenDragged: Bool { panel.frame.origin != placedOrigin }
 
@@ -177,6 +178,7 @@ final class ChalkboardWindowManager {
         isAlreadyDrawn: Bool = false,
         maximumDrawingSeconds: TimeInterval = 10
     ) -> TimeInterval {
+        progressesOfBoardsLastShown = []
         let contents = Array(requestedContents.prefix(maximumBoardCount))
         let boards = boardsToShow(contents, closing: titlesToClose, penColor: penColor)
         guard !boards.isEmpty else {
@@ -272,7 +274,17 @@ final class ChalkboardWindowManager {
             ? drawInTurn([], others: otherBoards + boards, maximumDrawingSeconds: maximumDrawingSeconds)
             : drawInTurn(boards, others: otherBoards, maximumDrawingSeconds: maximumDrawingSeconds)
         NudgeLog.record("chalkboards up: \(openBoards.count)")
+        progressesOfBoardsLastShown = boards.map(\.explanationProgress)
         return drawingDuration
+    }
+
+    /// The lines of the boards the last reply put up or changed.
+    private(set) var progressesOfBoardsLastShown: [ExplanationProgress] = []
+
+    func progresses(ofBoardsContaining points: [CGPoint]) -> [ExplanationProgress] {
+        openBoards
+            .filter { board in points.contains { board.panel.frame.contains($0) } }
+            .map(\.explanationProgress)
     }
 
     func closeAll() {
@@ -408,7 +420,8 @@ final class ChalkboardWindowManager {
                 drawingDelay: drawingDelay,
                 // However much there is, it is all drawn within the time given
                 maximumDrawingDuration: maximumDrawingSeconds / Double(max(1, boards.count)),
-                isAlreadyDrawn: isAlreadyDrawn
+                isAlreadyDrawn: isAlreadyDrawn,
+                explanationProgress: board.explanationProgress
             )
             if !isAlreadyDrawn { drawingDelay += chalkboardView.penTimeline.duration }
 
@@ -445,6 +458,7 @@ struct ChalkboardView: View {
     var maximumDrawingDuration: TimeInterval = 10
     /// Shows everything at once, for a board that was already up.
     var isAlreadyDrawn = false
+    var explanationProgress: ExplanationProgress?
 
     @State private var drawingStartDate = Date()
     @State private var hasFinishedDrawing = false
@@ -502,6 +516,17 @@ struct ChalkboardView: View {
             closeButton
                 .frame(width: boardSize.width - 18, alignment: .trailing)
                 .offset(y: 16)
+
+            // In the empty margin along the bottom, clear of the title's underline
+            if let explanationProgress {
+                ExplanationProgressLine(
+                    progress: explanationProgress,
+                    trackColor: boardStyle.closeButtonBackground,
+                    readableColor: { boardStyle.penColor(arrowColor: $0) }
+                )
+                .frame(width: boardSize.width - contentPadding * 2)
+                .offset(x: contentPadding, y: boardSize.height - 20)
+            }
         }
         .frame(width: boardSize.width, height: boardSize.height, alignment: .topLeading)
         .task {

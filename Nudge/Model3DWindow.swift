@@ -101,7 +101,10 @@ final class Model3DWindowManager {
     /// - Parameters:
     ///   - keptAreas: What on screen the windows should not cover.
     ///   - otherFrames: Other windows of Nudge's to open beside.
-    func show(_ requests: [Model3DRequest], on screen: NSScreen, keptAreas: [CGRect], otherFrames: [CGRect]) {
+    /// - Returns: The lines of the models this opened or changed.
+    @discardableResult
+    func show(_ requests: [Model3DRequest], on screen: NSScreen, keptAreas: [CGRect], otherFrames: [CGRect]) -> [ExplanationProgress] {
+        var shownProgresses: [ExplanationProgress] = []
         for titleToClose in requests.flatMap(\.titlesToClose) {
             let closesAll = titleToClose.lowercased() == "all"
             openModels
@@ -118,8 +121,16 @@ final class Model3DWindowManager {
             } else if let buildDescription = request.buildDescription {
                 build(model, from: buildDescription)
             }
+            shownProgresses.append(model.state.explanationProgress)
         }
         NudgeLog.record("3D models up: \(openModels.count)")
+        return shownProgresses
+    }
+
+    func progresses(ofModelsContaining points: [CGPoint]) -> [ExplanationProgress] {
+        openModels
+            .filter { model in points.contains { model.panel.frame.contains($0) } }
+            .map(\.state.explanationProgress)
     }
 
     /// Puts a saved model back up, finished.
