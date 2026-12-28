@@ -1,5 +1,9 @@
 # Nudge
 
+
+https://github.com/user-attachments/assets/f0c05701-64c0-416b-88a4-47472c053b2a
+
+
 An AI helper that lives at your Mac's notch. Hold **Control + Option**, ask a question out loud, and let go. Nudge looks at your screen, answers by voice, and points at what it's talking about.
 
 ## What it does
