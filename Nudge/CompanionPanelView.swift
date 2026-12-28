@@ -459,6 +459,8 @@ struct CompanionPanelView: View {
                 panelCard { apiKeyEntryForm }
             }
 
+            APISpendCard(spendStore: .shared)
+
             HStack {
                 footerButton(title: "API key", iconName: "key.fill") {
                     if isReplacingAPIKeys {

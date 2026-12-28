@@ -221,6 +221,9 @@ class ClaudeAPI {
 
         // Parse SSE stream — each event is "data: {json}\n\n"
         var accumulatedResponseText = ""
+        // Counted however the stream ends, as a reply cut off is still billed
+        var usage = ClaudeUsage(requestedModel: model)
+        defer { APISpendStore.shared.add(usage) }
         // Text before and after a search arrives as separate blocks, which
         // would otherwise run together as one word
         var needsSpaceAfterSearch = false
@@ -238,6 +241,7 @@ class ClaudeAPI {
                   let eventType = eventPayload["type"] as? String else {
                 continue
             }
+            usage.read(event: eventPayload)
 
             if eventType == "content_block_start",
                let contentBlock = eventPayload["content_block"] as? [String: Any],
@@ -336,10 +340,13 @@ class ClaudeAPI {
 
         var accumulatedText = ""
         var stopReason: String?
+        var usage = ClaudeUsage(requestedModel: model)
+        defer { APISpendStore.shared.add(usage) }
         for try await line in byteStream.lines {
             guard line.hasPrefix("data: "),
                   let jsonData = String(line.dropFirst(6)).data(using: .utf8),
                   let event = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else { continue }
+            usage.read(event: event)
 
             // The API can give up partway through, for example when overloaded
             if event["type"] as? String == "error" {

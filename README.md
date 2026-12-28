@@ -18,6 +18,7 @@ An AI helper that lives at your Mac's notch. Hold **Control + Option**, ask a qu
 - **Walkthroughs:** guides you through a task one step at a time, and moves on when you click the right spot.
 - **Chat:** type instead of talking. Past chats are saved on your Mac.
 - **Subtitles:** shows spoken replies as text, in six styles.
+- **Spending:** Settings shows roughly what your API key has spent this month through Nudge, against a budget you pick.
 - **Dock previews:** rest the pointer on a running app's Dock icon to see its windows.
 
 ## Setup

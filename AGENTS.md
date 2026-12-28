@@ -68,6 +68,8 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 
 **Board Styles**: The Board tile switches the boards between chalk on black and ink on cream grid paper (`BoardStyle`, saved in UserDefaults). Only colors differ: the layout still names chalk colors, and `BoardStyle` maps each to an ink on paper, tints flowchart boxes and keeps a white arrow visible. Boards that are up change at once, and on paper the system prompt says not to call one a chalkboard.
 
+**Spending**: Settings has a card with what this month's requests cost (`APISpendCard`). A normal API key can't ask Anthropic what it has spent, so `ClaudeAPI` reads the token and web search counts from each stream (`ClaudeUsage`) and `APISpendStore` adds them up in UserDefaults, starting over each month. It is an estimate of Nudge's own requests only, and a stopped reply misses most of its output tokens. Prices are a table in `APISpend.swift`: add any model Nudge starts to use. A tap on the card steps the budget ($5, $10, $20, $50 or none), which only colors the card and never stops a request.
+
 **Saved Chats**: Every conversation is kept as one JSON file in `~/Library/Application Support/Nudge/Chats` (`SavedChatStore`), written after each exchange and whenever its boards change; screenshots are never saved. `CompanionManager.currentChat` is the chat in progress and only its last 10 exchanges go to Claude. The Chat tab starts a new chat, lists past ones and deletes them. Leaving a chat stops its reply and takes its boards down; opening one puts its boards back up. Launching continues the latest chat, but its boards wait until it is opened from the list. Sticky notes don't belong to a chat.
 
 **3D Models**: A reply can instead end with `[MODEL]` blocks that say what to build (`title`, `build`, `keep`, `close`). The model that talks makes no shapes: `Model3DWindowManager` sends the build line to Claude Sonnet 5.6 (`Model3DBuilder`, effort `low`, server-side fallback, asked once without it if the API rejects it), which streams back one shape per line (`Model3DContent` parses them, lines it can't read are skipped). Each part is added to a SceneKit scene as its line arrives. `Model3DGeometry` makes the shapes with rounded edges, and draws `surface:` formulas of x and y itself, with `FunctionPlot`'s parser and no second request. A change sends the current part lines back with the instruction, and the old model stays up until the first new part arrives. Models open in floating panels, three at most, placed like chalkboards; dragging the title bar moves one, dragging the model turns it, and clicking a part highlights it. The system prompt then lists the models that are up, where each part's middle is in screenshot pixels and which part was clicked, so "what is this?" works. Part lines are saved with the chat (`SavedChat.modelTexts`, optional so older chats still load).
@@ -100,7 +102,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
 | `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
 | `NotchPanelManager.swift` | ~953 | Notch tab + dropdown NSPanel lifecycle. Positions the tab at the notch, manages the floating companion panel (show/hide/position), installs click-outside-to-dismiss monitor. |
-| `CompanionPanelView.swift` | ~1141 | SwiftUI panel content for the notch dropdown: header, tab bar, Home (status or setup: speech and voice model progress, permissions, API key) and Settings tiles. Uses the `DS` design system. |
+| `CompanionPanelView.swift` | ~1155 | SwiftUI panel content for the notch dropdown: header, tab bar, Home (status or setup: speech and voice model progress, permissions, API key) and Settings tiles. Uses the `DS` design system. |
 | `CompanionPanelChatView.swift` | ~170 | The Chat tab: conversation (spoken and typed), message field, New chat and the button for past chats. |
 | `SavedChats.swift` | ~69 | A saved chat and the files chats are kept in. |
 | `SavedChatListView.swift` | ~154 | The list of past chats and the Chat tab's header buttons. |
@@ -126,6 +128,8 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `GuideCue.swift` | ~114 | The `[MARKS]` block parser and finding when the voice says each line's words. |
 | `GuidePlayer.swift` | ~187 | Steps through an explanation's marks in time with the voice. |
 | `GuideMarkView.swift` | ~107 | Draws the current mark on Nudge's windows with the arrow pointer. |
+| `APISpend.swift` | ~138 | What each request used and cost, and the month's total and budget. |
+| `APISpendCard.swift` | ~83 | The spending card in Settings. |
 | `ChalkboardContent.swift` | ~320 | What goes on the chalkboard and the parser for the `[BOARD]` block. |
 | `ChalkboardLayout.swift` | ~1056 | Positions the chalk strokes and writing: flowchart rows, tables, bar and line charts. |
 | `ChalkboardPlacement.swift` | ~269 | Where the chalkboards open so they stay clear of what the user is looking at and of each other. |
@@ -157,7 +161,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `AppleSpeechTranscriptionProvider.swift` | ~147 | Local fallback transcription provider backed by Apple's Speech framework. |
 | `BuddyAudioConversionSupport.swift` | ~108 | Audio conversion helpers. Converts live mic buffers to PCM16 mono audio and builds WAV payloads for upload-based providers. |
 | `GlobalPushToTalkShortcutMonitor.swift` | ~181 | System-wide push-to-talk monitor. Owns the listen-only `CGEvent` tap and publishes press/release transitions. |
-| `ClaudeAPI.swift` | ~365 | Claude vision API client with streaming (SSE), and the words-only request that builds 3D models. TLS warmup optimization, image MIME detection, conversation history support. |
+| `ClaudeAPI.swift` | ~372 | Claude vision API client with streaming (SSE), and the words-only request that builds 3D models. TLS warmup optimization, image MIME detection, conversation history support. |
 | `PhononVoiceModel.swift` | ~115 | Downloads, loads and runs the Phonon voice model through FluidAudio. Publishes the load status the panel shows. |
 | `PhononVoicePlayer.swift` | ~345 | Speaks a reply sentence by sentence and estimates when each word is said. |
 | `DesignSystem.swift` | ~213 | Design system tokens — colors, corner radii and the pointer cursor. All UI references `DS.Colors`, `DS.CornerRadius`, etc. |
