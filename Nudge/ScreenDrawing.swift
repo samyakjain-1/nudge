@@ -92,6 +92,8 @@ nonisolated struct DrawingReply {
 
     init(fullReplyText: String) {
         var remainingText = fullReplyText
+        // Taken out first, as text to paste may itself hold another block's name
+        let walkthroughBlock = Self.removeBlock(named: Self.walkthroughBlockName, from: &remainingText)
         let screenBlock = Self.removeBlock(named: Self.screenBlockName, from: &remainingText)
         var chalkboardBlocks: [String] = []
         while let chalkboardBlock = Self.removeBlock(named: Self.chalkboardBlockName, from: &remainingText) {
@@ -110,7 +112,6 @@ nonisolated struct DrawingReply {
             marksBlocks.append(marksBlock)
         }
         let notesBlock = Self.removeBlock(named: Self.notesBlockName, from: &remainingText)
-        let walkthroughBlock = Self.removeBlock(named: Self.walkthroughBlockName, from: &remainingText)
 
         replyText = remainingText.trimmingCharacters(in: .whitespacesAndNewlines)
         let titlesToClose = chalkboardBlocks.flatMap { ChalkboardContent.titlesToClose(inBlock: $0) }

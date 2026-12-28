@@ -306,6 +306,8 @@ final class CompanionManager: ObservableObject {
     /// The guided steps under way, if any.
     @Published private(set) var walkthrough: Walkthrough?
     private var walkthroughClickMonitor: Any?
+    /// The text of a step that has some to put in.
+    let pasteCardController = PasteCardController()
     /// Waits for the screen to settle after a click before asking for the next step.
     private var walkthroughAdvanceTask: Task<Void, Never>?
 
@@ -1203,7 +1205,15 @@ final class CompanionManager: ObservableObject {
     - give one step per reply, only the one they can do right now on the screen as it is. don't list the steps to come. say what to click in one short sentence, and don't end with anything extra.
     - write the goal line only with the first step.
     - click is the box around the one thing to click, from its top-left to its bottom-right corner in screenshot pixels, fitted tightly. it is circled for them, so don't draw it yourself. use [STEP:screen2] instead of [STEP] for another screen.
-    - leave the click line out when the step is anything else, like typing, pressing keys, dragging or waiting for something to load, and ask them to press next in the notch when they are done.
+    - leave the click line out when the step is anything else, like typing, pressing keys, dragging or waiting for something to load, and ask them to press next in the notch when they are done. a step with a paste line, below, is the exception.
+    - when a step is putting text in that you can write for them, like a prompt, a message, a search, a command, a name or some code, don't make them type it: end the step block with a paste: line and the exact text on the lines under it. a card beside the box offers it with a paste button. click is then the box the text goes into, and clicking it doesn't move on. say in a few words what the text is without reading it out, and ask them to tap paste, then next. for a terminal, give one command on one line and leave pressing return to them. never put a password, key or card number there.
+
+    [STEP]
+    title: Describe your app
+    click x1,y1 x2,y2
+    paste:
+    build a habit tracker with a weekly view and streaks. start with the home screen only.
+    [/STEP]
     - some clicks can't be taken back: deleting or emptying, sending, posting, paying, erasing, resetting. never put a click line on a step like that, even when it is what they asked for. say what will happen and that it can't be undone, tell them where the button is, and leave the click to them. for example: "the empty button up top deletes all forty items for good, there's no getting them back. if you're sure, click it, then press next in the notch."
     - while a walkthrough is under way, these instructions end with the step they are on. look at the new screenshot before you go on. if the step is done, give the next one, with a new title that names the new thing to do. if it is not, say what is missing and give the same step again with exactly the same title. if they ended up somewhere else, give the step that gets them to the goal from there.
     - if they ask something in between, answer it and give the step they are on again with the same title. if they say next, take the step as done unless the screen clearly shows it isn't.
@@ -2041,20 +2051,24 @@ final class CompanionManager: ObservableObject {
             )
         }
 
+        // A click in a box that text goes into only puts the cursor there
+        let areaThatFinishesStep = step.pasteText == nil ? clickArea : nil
+
         // Claude may repeat the goal of the walkthrough under way
         let isNewGoal = step.goal.map { $0.caseInsensitiveCompare(walkthrough?.goal ?? "") != .orderedSame } ?? false
         if walkthrough == nil || (isNewGoal && !isAfterClick) {
             walkthrough = Walkthrough(
                 goal: step.goal ?? request,
                 stepTitle: step.title,
-                clickArea: clickArea,
+                clickArea: areaThatFinishesStep,
                 shouldSpeakReplies: shouldSpeakReplies
             )
         } else {
-            walkthrough?.show(stepTitle: step.title, clickArea: clickArea, afterClick: isAfterClick)
+            walkthrough?.show(stepTitle: step.title, clickArea: areaThatFinishesStep, afterClick: isAfterClick)
         }
-        NudgeLog.record("walkthrough: step \(walkthrough?.stepNumber ?? 0), waits for a click \(clickArea != nil)")
+        NudgeLog.record("walkthrough: step \(walkthrough?.stepNumber ?? 0), waits for a click \(areaThatFinishesStep != nil)")
         startWatchingForWalkthroughClicks()
+        showPasteCard(for: step, besideBoxAt: clickArea)
 
         if let clickBox = step.clickBox, let stepScreenCapture {
             let circle = ScreenDrawingMark(
@@ -2064,6 +2078,24 @@ final class CompanionManager: ObservableObject {
             )
             showScreenDrawing([circle], on: stepScreenCapture)
         }
+    }
+
+    private func showPasteCard(for step: WalkthroughStep, besideBoxAt boxArea: CGRect?) {
+        guard let pasteText = step.pasteText else {
+            pasteCardController.close()
+            return
+        }
+        NudgeLog.record("paste card: \(pasteText.count) characters")
+        pasteCardController.onNext = { [weak self] in self?.goToNextWalkthroughStep() }
+        pasteCardController.onPasted = { [weak self] in self?.clearScreenDrawing() }
+        pasteCardController.show(
+            title: step.title,
+            text: pasteText,
+            targetArea: boxArea,
+            // The circle drawn around the box reaches well past it
+            keptClear: boxArea.map(MarkerStrokes.loopBounds(around:)),
+            arrowColor: selectedCursorColor
+        )
     }
 
     /// Only clicks in other apps reach a global monitor, not those on Nudge's own windows.
@@ -2122,6 +2154,7 @@ final class CompanionManager: ObservableObject {
         guard let walkthrough, voiceState != .listening, voiceState != .processing else { return }
         NudgeLog.record("walkthrough: next pressed at step \(walkthrough.stepNumber)")
         NotificationCenter.default.post(name: .nudgeDismissPanel, object: nil)
+        pasteCardController.close()
         clearDetectedElementLocation()
         transientHideTask?.cancel()
         frontWindowControlsTask = nil
@@ -2143,6 +2176,7 @@ final class CompanionManager: ObservableObject {
 
     private func endWalkthrough() {
         walkthrough = nil
+        pasteCardController.close()
         if let walkthroughClickMonitor {
             NSEvent.removeMonitor(walkthroughClickMonitor)
             self.walkthroughClickMonitor = nil
@@ -2385,6 +2419,7 @@ final class CompanionManager: ObservableObject {
         let markedWindowFrames = chalkboardWindowManager.boardFrames(containingAnyOf: markCenters)
             + model3DWindowManager.frames(containingAnyOf: markCenters)
             + pictureWindowManager.frames(containingAnyOf: markCenters)
+            + [pasteCardController.frame].compactMap { $0 }.filter { $0.intersects(displayFrame) }
         drawing.undimmedBoardFrames = markedWindowFrames.map { boardFrame in
             CGRect(
                 x: boardFrame.minX - displayFrame.minX,

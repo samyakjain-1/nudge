@@ -78,6 +78,8 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 
 **Walkthroughs**: When the user asks to be guided through something, Claude ends each reply with a `[STEP]` block: one step, with the box to click (`click`), or `done`. The app circles the box, and a click inside it (global mouse monitor, 8 points of tolerance) waits until the front window's controls read the same twice (4s at most), then sends a new screenshot by itself as "I clicked it."; `Walkthrough.descriptionForClaude` tells Claude which step that was. The same title again means the step is not done. Steps without a `click` line (typing, anything hard to undo) wait for Next. Clicks stop moving on after 15 requests in a row or 3 clicks that did not finish a step, until the user presses Next or speaks. During a walkthrough the closed notch shows the step number, Next and Stop, and hovering doesn't open the panel (clicking does); Home shows the step's title. Esc, Stop, saying "stop" or leaving the chat ends it. A click elsewhere or a scroll clears the circle but not the step. The log gets step numbers only.
 
+**Paste Cards**: A step that puts text in ends its `[STEP]` block with `paste:` and the text on the lines under it (the block is read before any other, so the text may name other blocks; control characters and blank lines at the ends are dropped). `PasteCardController` puts a card beside the box (`click`, which then does not move the walkthrough on) with Paste and Copy, then Next. Paste puts the text on the clipboard, posts ⌘V and restores what the clipboard held, so line breaks are not taken as Return; Return is never pressed. The card's panel never becomes key. With no click in the box and no focused text box known through Accessibility, the first tap asks the user to click in and a second pastes anyway. The log gets the length only.
+
 **Dock Previews**: Resting the pointer on a running app's Dock icon for 0.7s (the same loading ring as the notch) shows pictures of its windows next to the icon; clicking one brings it forward, and they close when the pointer leaves. `DockPreviewController` follows a global mouse monitor and only asks the Dock about the pointer near a screen edge. `DockPreviewSystem` holds the macOS calls: the hovered icon through Accessibility, window pictures through ScreenCaptureKit (never saved or sent anywhere), raising through Accessibility. It needs the Accessibility and Screen Recording permissions the app already asks for.
 
 **Logging**: `NudgeLog.record` appends to `~/Library/Logs/Nudge/nudge.log` (and the Xcode console): key events, thrown Objective-C exceptions, crash signals with their stack, and main thread freezes of 3s or more. Never log keys, what was said or replied, or screen content.
@@ -91,7 +93,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | File | Lines | Purpose |
 |------|-------|---------|
 | `NudgeApp.swift` | ~76 | App entry point. Uses `@NSApplicationDelegateAdaptor` with `CompanionAppDelegate` which creates `NotchPanelManager` and starts `CompanionManager`. No main window — the app lives entirely at the notch. |
-| `CompanionManager.swift` | ~2673 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, the spoken voice, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
+| `CompanionManager.swift` | ~2708 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, the spoken voice, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
 | `FunctionPlot.swift` | ~422 | Reads a `plot:` line, evaluates the function and cuts its curve into the pieces that fit on a graph. |
 | `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
 | `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
@@ -128,7 +130,8 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `BoardStyle.swift` | ~68 | The boards' chalk and paper looks, and the paper grid. |
 | `ChalkboardWindow.swift` | ~537 | The chalkboard panels, which boards a reply opens, updates or replaces, and their SwiftUI view. |
 | `FloatingWindowSupport.swift` | ~98 | The non-activating floating panel, first-click hosting view and window drag area used by the chalkboard and sticky notes. |
-| `Walkthrough.swift` | ~180 | The `[STEP]` block parser, the walkthrough under way and when a click moves it on. |
+| `Walkthrough.swift` | ~219 | The `[STEP]` block parser, the walkthrough under way and when a click moves it on. |
+| `PasteCard.swift` | ~348 | The card with a walkthrough step's text to paste, and pasting it without losing the clipboard. |
 | `PictureContent.swift` | ~55 | The `[PICTURE]` block parser. |
 | `WikipediaPictureSearch.swift` | ~129 | Finds the article picture for a few words on Wikipedia. |
 | `PictureWindows.swift` | ~380 | The picture cards: looking up, placing, closing and what Claude is told about them. |

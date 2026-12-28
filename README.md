@@ -10,7 +10,7 @@ An AI helper that lives at your Mac's notch. Hold **Control + Option**, ask a qu
 - **Shows what it means:** while it explains, the arrow circles, underlines or highlights the part of the chalkboard, model or picture it is talking about.
 - **Pictures:** puts a photo from Wikipedia on a small card for quick reference.
 - **Sticky notes:** leaves shortcuts, steps and values on screen for later.
-- **Walkthroughs:** guides you through a task one step at a time, and moves on when you click the right spot.
+- **Walkthroughs:** guides you through a task one step at a time, and moves on when you click the right spot. When a step needs text typed, a card offers to paste it for you.
 - **Chat:** type instead of talking. Past chats are saved on your Mac.
 - **Subtitles:** shows spoken replies as text, in six styles.
 - **Dock previews:** rest the pointer on a running app's Dock icon to see its windows.

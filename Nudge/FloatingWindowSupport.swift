@@ -29,8 +29,10 @@ extension NSWindow {
 /// Can take key presses once clicked, so Esc closes it.
 final class FloatingPanel: NSPanel {
     var onEscape: (() -> Void)?
+    /// Off for a window that must leave the keyboard where it is, even when clicked.
+    var takesKeyboard = true
 
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { takesKeyboard }
 
     override func keyDown(with event: NSEvent) {
         let escapeKeyCode: UInt16 = 53

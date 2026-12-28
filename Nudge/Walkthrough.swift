@@ -11,7 +11,8 @@
 //      click 60,2 96,22
 //      [/STEP]
 //
-//  or, once there is nothing left to do, a block that only says "done".
+//  A step that puts text in also ends with "paste:" and the text on the lines
+//  under it, which a card offers to paste. Or, once there is nothing left to do, a block that only says "done".
 //
 
 import CoreGraphics
@@ -23,7 +24,9 @@ nonisolated enum WalkthroughReply: Equatable {
     case finished
 
     init?(block: String) {
-        let blockLines = block.split(whereSeparator: \.isNewline).map {
+        // Text to paste is kept as written, and nothing in it is read as a line of the step
+        let (stepText, pasteText) = Self.separatingPasteText(from: block)
+        let blockLines = stepText.split(whereSeparator: \.isNewline).map {
             $0.trimmingCharacters(in: .whitespaces)
         }
 
@@ -39,8 +42,41 @@ nonisolated enum WalkthroughReply: Equatable {
             goal: Self.value(named: "goal", in: blockLines),
             title: title,
             clickBox: blockLines.compactMap(Self.clickBox(fromLine:)).first,
-            screenNumber: blockLines.first.flatMap(Self.screenNumber(fromOpeningLine:))
+            screenNumber: blockLines.first.flatMap(Self.screenNumber(fromOpeningLine:)),
+            pasteText: pasteText
         ))
+    }
+
+    /// Splits a block at its "paste:" line.
+    private static func separatingPasteText(from block: String) -> (stepText: String, pasteText: String?) {
+        var lines = block.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        guard let pasteLineIndex = lines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("paste:")
+        }) else { return (block, nil) }
+
+        let stepText = lines[..<pasteLineIndex].joined(separator: "\n")
+        lines.removeFirst(pasteLineIndex)
+        lines[0] = String(lines[0].trimmingCharacters(in: .whitespaces).dropFirst("paste:".count))
+        if let lastLine = lines.last, let closingTag = lastLine.range(of: "[/STEP]") {
+            lines[lines.count - 1] = String(lastLine[..<closingTag.lowerBound])
+        }
+
+        // Control characters could act as key presses, in a terminal above all
+        lines = lines.map { line in
+            String(String.UnicodeScalarView(line.unicodeScalars.filter {
+                $0 == "\t" || !CharacterSet.controlCharacters.subtracting(CharacterSet(charactersIn: "\u{200D}")).contains($0)
+            }))
+        }
+
+        // A line break left at the end would press Return in some apps
+        func isBlank(_ line: String) -> Bool { line.trimmingCharacters(in: .whitespaces).isEmpty }
+        while let firstLine = lines.first, isBlank(firstLine) { lines.removeFirst() }
+        while let lastLine = lines.last, isBlank(lastLine) { lines.removeLast() }
+        if lines.count == 1 {
+            lines[0] = lines[0].trimmingCharacters(in: .whitespaces)
+        }
+        let pasteText = lines.joined(separator: "\n")
+        return (stepText, pasteText.isEmpty ? nil : pasteText)
     }
 
     private static func value(named name: String, in blockLines: [String]) -> String? {
@@ -79,6 +115,9 @@ nonisolated struct WalkthroughStep: Equatable {
     let clickBox: CGRect?
     /// Which screen the box is on (1-based), or nil for the cursor's screen.
     let screenNumber: Int?
+    /// Text for the user to put in the box. Clicking the box then only puts the
+    /// cursor there, and does not finish the step.
+    var pasteText: String? = nil
 }
 
 /// The walkthrough under way and the step the user is on.
