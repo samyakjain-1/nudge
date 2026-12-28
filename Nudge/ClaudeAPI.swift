@@ -114,6 +114,7 @@ class ClaudeAPI {
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
         allowsWebSearch: Bool = false,
+        onWebSearchStarted: (@MainActor @Sendable () -> Void)? = nil,
         onTextChunk: @MainActor @Sendable (String) -> Void
     ) async throws -> (text: String, duration: TimeInterval) {
         let startTime = Date()
@@ -248,6 +249,7 @@ class ClaudeAPI {
                contentBlock["type"] as? String == "server_tool_use" {
                 // The query is left out of the log, since it says what was asked
                 NudgeLog.record("searching the web")
+                await onWebSearchStarted?()
                 needsSpaceAfterSearch = !accumulatedResponseText.isEmpty
             }
 

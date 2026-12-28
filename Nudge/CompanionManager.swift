@@ -240,6 +240,8 @@ final class CompanionManager: ObservableObject {
 
     /// True while the voice is reading a reply out.
     @Published private(set) var isSpeakingReply = false
+    /// What the bubbles beside the arrow say while a reply is on its way.
+    @Published private(set) var arrowBubbles = ArrowBubbles()
     private var speechFollowingTask: Task<Void, Never>?
     /// True once the user has cut the voice off during the current request.
     private var hasUserStoppedSpeech = false
@@ -903,7 +905,8 @@ final class CompanionManager: ObservableObject {
                         self?.sendTranscriptToClaudeWithScreenshot(
                             transcript: finalTranscript,
                             shouldSpeakReply: true,
-                            screenTrace: self?.screenTraceRecorder.takeTraceForRequest()
+                            screenTrace: self?.screenTraceRecorder.takeTraceForRequest(),
+                            wasHeard: true
                         )
                     }
                 )
@@ -1538,7 +1541,8 @@ final class CompanionManager: ObservableObject {
         shouldSpeakReply: Bool,
         isAfterWalkthroughClick: Bool = false,
         screenTrace: ScreenTrace? = nil,
-        typedPointerLocation: CGPoint? = nil
+        typedPointerLocation: CGPoint? = nil,
+        wasHeard: Bool = false
     ) {
         // A typed message or a walkthrough click has nothing to do with a line still on screen
         if screenTrace == nil {
@@ -1561,6 +1565,9 @@ final class CompanionManager: ObservableObject {
         }
 
         cancelResponseInProgress()
+        if wasHeard {
+            arrowBubbles.heardWords = transcript
+        }
         pendingUserMessage = transcript
         chatErrorMessage = nil
         dismissNotchError()
@@ -1586,6 +1593,7 @@ final class CompanionManager: ObservableObject {
                 // A replaced request leaves this to the one that replaced it
                 if !Task.isCancelled {
                     isAnsweringRequest = false
+                    arrowBubbles = ArrowBubbles()
                 }
                 if let screenTrace {
                     screenTraceRecorder.clear(screenTrace)
@@ -1723,9 +1731,16 @@ final class CompanionManager: ObservableObject {
                         userPrompt: transcript,
                         // A search would only slow the tour down
                         allowsWebSearch: tourPromptAddition == nil,
+                        onWebSearchStarted: { [weak self] in
+                            guard !Task.isCancelled else { return }
+                            self?.showArrowActivity(.searchingTheWeb)
+                        },
                         onTextChunk: { [weak self] partialReplyText in
-                            // No streaming text display, only an early start on the speech
-                            guard shouldSpeakReply, !Task.isCancelled else { return }
+                            // No streaming text display, only what is being made
+                            // and an early start on the speech
+                            guard !Task.isCancelled else { return }
+                            self?.showArrowActivity(ArrowActivity.beingMade(in: partialReplyText))
+                            guard shouldSpeakReply else { return }
                             self?.startSpeakingIfDrawingHasBegun(partialReplyText)
                         }
                     ).text
@@ -1832,6 +1847,8 @@ final class CompanionManager: ObservableObject {
 
                 // Drawn once the voice has started, so it draws while talking
                 guard !Task.isCancelled else { return }
+                // What the bubbles were waiting for is about to be on screen
+                arrowBubbles = ArrowBubbles()
                 if tourStepAsked == .find {
                     // Only the circle is wanted, whatever else the reply holds
                     circleForTour(
@@ -2006,6 +2023,8 @@ final class CompanionManager: ObservableObject {
             // speakText returns once the first sentence is playing
             NudgeLog.record("speech started")
             voiceState = .responding
+            // Being answered, so there is no need to show what was heard
+            arrowBubbles.heardWords = nil
             followSpeechForNotch()
             fadeOutOnboardingMusicAfterSpokenReply()
         } catch {
@@ -2062,6 +2081,13 @@ final class CompanionManager: ObservableObject {
         clearScreenDrawing()
         guidePlayer.stop()
         explanationProgressFollower.stop()
+        arrowBubbles = ArrowBubbles()
+    }
+
+    /// Set only when it changes, as every change redraws what watches this.
+    private func showArrowActivity(_ activity: ArrowActivity?) {
+        guard arrowBubbles.activity != activity else { return }
+        arrowBubbles.activity = activity
     }
 
     /// The voice does not say when it finishes, so the notch looks until it has.

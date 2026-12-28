@@ -216,6 +216,36 @@ struct CompanionCursorView: View {
         return CGPoint(x: cursorPosition.x, y: notchArea.maxY + 12)
     }
 
+    /// Below and right of the arrow, or on its other side near a screen edge.
+    private var arrowBubblesBesideCursor: some View {
+        let area = CGSize(width: 260, height: 130)
+        let gap = CGSize(width: 10, height: 14)
+        let opensLeft = cursorPosition.x + gap.width + area.width > screenFrame.width
+        let opensUp = cursorPosition.y + gap.height + area.height > screenFrame.height
+        let isShown = buddyIsVisibleOnThisScreen && buddyNavigationMode == .followingCursor
+            && !isCursorShowingLoadingRing && !companionManager.isTypingAtCursor
+            && !companionManager.isCursorDrawing && !companionManager.isGuidingPointer
+
+        return ArrowBubblesView(
+            bubbles: companionManager.arrowBubbles,
+            arrowColor: cursorColor,
+            arrowTextColor: companionManager.selectedCursorColor.bubbleTextColor,
+            alignment: opensLeft ? .trailing : .leading
+        )
+        .frame(
+            width: area.width,
+            height: area.height,
+            alignment: Alignment(horizontal: opensLeft ? .trailing : .leading, vertical: opensUp ? .bottom : .top)
+        )
+        .opacity(isShown ? cursorOpacity : 0)
+        .position(
+            x: cursorPosition.x + (opensLeft ? -1 : 1) * (gap.width + area.width / 2),
+            y: cursorPosition.y + (opensUp ? -1 : 1) * (gap.height + area.height / 2)
+        )
+        .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+        .allowsHitTesting(false)
+    }
+
     var body: some View {
         ZStack {
             // Nearly transparent background (helps with compositing)
@@ -305,6 +335,9 @@ struct CompanionCursorView: View {
                         navigationBubbleSize = newSize
                     }
             }
+
+            // What was heard and what is being made, while a reply is on its way
+            arrowBubblesBesideCursor
 
             // Arrow cursor — shown when idle or while TTS is playing (responding).
             // All three states (arrow, waveform, spinner) stay in the view tree
