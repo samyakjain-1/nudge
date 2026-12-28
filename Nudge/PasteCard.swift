@@ -2,8 +2,8 @@
 //  PasteCard.swift
 //  Nudge
 //
-//  The card a walkthrough step puts up when it has text for the user to put in:
-//  it sits beside the box the text goes into and pastes it with one tap.
+//  The card with text for the user to put somewhere, from a walkthrough step or
+//  a reply: it sits beside the box the text goes into and pastes it with one tap.
 //
 
 import AppKit
@@ -100,7 +100,7 @@ final class PasteCardState: ObservableObject {
     @Published var progress = Progress.ready
 }
 
-/// Shows one card at a time, for the step under way.
+/// Shows one card at a time.
 @MainActor
 final class PasteCardController {
     static let cardWidth: CGFloat = 320
@@ -117,21 +117,29 @@ final class PasteCardController {
     private var wasLastClickInTarget = false
     private var clickMonitor: Any?
 
+    /// A walkthrough's card has Next, and goes when its step does.
+    private(set) var isForWalkthroughStep = false
+
     var frame: CGRect? { panel?.frame }
     var progress: PasteCardState.Progress { state.progress }
 
     /// - Parameters:
     ///   - targetArea: The box the text goes into, in AppKit screen coordinates,
     ///     or nil when it could not be seen.
-    ///   - keptClear: What the card should not cover, the circle around the box.
+    ///   - keptClear: What the card should not cover when that is more than the
+    ///     box, such as the circle around it.
+    ///   - otherFrames: Windows of Nudge's to open beside.
     func show(
         title: String,
         text: String,
         targetArea: CGRect?,
-        keptClear: CGRect?,
-        arrowColor: CursorColorOption
+        keptClear: CGRect? = nil,
+        otherFrames: [CGRect] = [],
+        arrowColor: CursorColorOption,
+        isForWalkthroughStep: Bool = false
     ) {
         close()
+        self.isForWalkthroughStep = isForWalkthroughStep
         self.text = text
         self.targetArea = targetArea
         state = PasteCardState()
@@ -141,6 +149,7 @@ final class PasteCardController {
             title: title,
             text: text,
             arrowColor: arrowColor,
+            offersNextStep: isForWalkthroughStep,
             onPaste: { [weak self] in self?.paste() },
             onCopy: { [weak self] in self?.copy() },
             onNext: { [weak self] in self?.onNext?() },
@@ -160,7 +169,7 @@ final class PasteCardController {
             noteSizes: [cardSize],
             targetFrames: [placedBeside],
             within: screen.visibleFrame,
-            avoiding: []
+            avoiding: otherFrames
         )[0]
 
         let cardPanel = FloatingPanel.make()
@@ -181,7 +190,15 @@ final class PasteCardController {
         }
     }
 
+    /// Takes down a step's card, leaving one the user asked for up.
+    func closeWalkthroughCard() {
+        if isForWalkthroughStep {
+            close()
+        }
+    }
+
     func close() {
+        isForWalkthroughStep = false
         if let clickMonitor {
             NSEvent.removeMonitor(clickMonitor)
             self.clickMonitor = nil
@@ -195,11 +212,11 @@ final class PasteCardController {
         // A second paste before the first is done would save the wrong clipboard
         guard state.progress != .pasting else { return }
 
-        // A second tap pastes anyway, as some apps don't say where their cursor
-        // is. A Nudge window with the keyboard would swallow the paste
-        let isSureWhereItGoes = wasLastClickInTarget
-            || (NSApp.keyWindow == nil && ClipboardPaster.isTextBoxFocused())
-        guard isSureWhereItGoes || state.progress == .needsTextBox else {
+        // A Nudge window with the keyboard would swallow the paste. Otherwise a
+        // second tap pastes anyway, as some apps don't say where their cursor is
+        let canPaste = wasLastClickInTarget || (NSApp.keyWindow == nil
+            && (state.progress == .needsTextBox || ClipboardPaster.isTextBoxFocused()))
+        guard canPaste else {
             state.progress = .needsTextBox
             return
         }
@@ -228,6 +245,7 @@ struct PasteCardView: View {
     let title: String
     let text: String
     let arrowColor: CursorColorOption
+    let offersNextStep: Bool
     let onPaste: () -> Void
     let onCopy: () -> Void
     let onNext: () -> Void
@@ -260,7 +278,11 @@ struct PasteCardView: View {
 
             HStack(spacing: 8) {
                 if state.progress == .pasted || state.progress == .copied {
-                    cardButton("Next", systemImage: "arrow.right", isPrimary: true, action: onNext)
+                    if offersNextStep {
+                        cardButton("Next", systemImage: "arrow.right", isPrimary: true, action: onNext)
+                    } else {
+                        cardButton("Done", systemImage: "checkmark", isPrimary: true, action: onClose)
+                    }
                     cardButton("Paste again", systemImage: "doc.on.clipboard", isPrimary: false, action: onPaste)
                 } else {
                     cardButton("Paste", systemImage: "doc.on.clipboard", isPrimary: true, action: onPaste)

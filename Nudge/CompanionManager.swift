@@ -306,7 +306,7 @@ final class CompanionManager: ObservableObject {
     /// The guided steps under way, if any.
     @Published private(set) var walkthrough: Walkthrough?
     private var walkthroughClickMonitor: Any?
-    /// The text of a step that has some to put in.
+    /// Text for the user to put somewhere, from a walkthrough step or a reply.
     let pasteCardController = PasteCardController()
     /// Waits for the screen to settle after a click before asking for the next step.
     private var walkthroughAdvanceTask: Task<Void, Never>?
@@ -568,6 +568,7 @@ final class CompanionManager: ObservableObject {
         stickyNoteWindowManager.closeAll()
         model3DWindowManager.closeAll()
         pictureWindowManager.closeAll()
+        pasteCardController.close()
         currentResponseTask = nil
         shortcutTransitionCancellable?.cancel()
         dictationTransitionCancellable?.cancel()
@@ -1134,7 +1135,7 @@ final class CompanionManager: ObservableObject {
     - without coordinates, the note goes in a corner. use that for anything not about a spot on their screen.
     - keep each note to a dozen words at most, and use six notes at most.
     - new notes are added to the ones already up. a line saying only clear removes the old ones, either before new notes or by itself.
-    - use only one kind of block in a reply: draw, board, model or notes. picture and marks blocks may go with any of them.
+    - use only one kind of block in a reply: draw, board, model or notes. picture, marks and paste blocks may go with any of them.
 
     pictures:
     you can also put up a photo from wikipedia on a small card. use it when they ask to see what something real looks like, and when a photo would help with what you're explaining or modeling, like an animal, a place, a landmark, a painting, a car or an organ. don't use it for things already on their screen, app interfaces, abstract ideas, or small talk.
@@ -1191,6 +1192,24 @@ final class CompanionManager: ObservableObject {
     tidying up:
     take down what they have moved on from with its close or clear line, and don't say a word about it: no "i'm closing that to make room", no "taking the old one down first", no "clearing that away". they can see it go, so just answer what they asked. this holds even if you did say it earlier in this conversation. you never need to mention or plan for room, because the app moves things and drops the oldest by itself. only when they ask you to get rid of something do you answer that, in a word or two.
 
+    text to paste:
+    when they ask you to write something they will put somewhere, like a reply, an email, a message, a post, a prompt, a caption, a command or some code, don't read it out. put it on a card with a paste button, by ending your reply with a paste block after the point tag:
+
+    [PASTE]
+    title: Reply to Sam
+    into x1,y1 x2,y2
+    paste:
+    Thanks Sam, Thursday at three works for me.
+    [/PASTE]
+
+    - say in a sentence what you wrote and that they can tap paste. don't read the text out.
+    - into is the box the text goes in, in screenshot pixels, so the card opens beside it. leave the line out when you can't see one. use [PASTE:screen2] for another screen.
+    - everything under paste: is pasted exactly. write it the way it should read where it lands, with normal capitals and punctuation even though you speak in lowercase. it isn't spoken, so it can have line breaks, lists or code.
+    - never make up a name, date, number or link. sign with their name only if you can see it on their screen, and otherwise leave the signature off.
+    - write one finished version, ready to send, not options to pick from. when they ask for a change, or to see it again, send the whole block again.
+    - for a terminal, give one command on one line and leave pressing return to them. never put a password, key or card number there.
+    - use it only for text they are going to put somewhere. an answer, an explanation or an opinion is not that. during a walkthrough, use the step's paste line instead.
+
     walkthroughs:
     you can guide them through something in the apps on their screen one step at a time. each step's spot is circled, and when they click it you are sent a new screenshot by yourself, so you can give the next step. start one when they ask to be walked through, guided through or taken step by step through something that takes more than one click. for any other question, answer as usual. if what they want can't be seen on the screen yet, the first step is getting there.
 
@@ -1206,13 +1225,13 @@ final class CompanionManager: ObservableObject {
     - write the goal line only with the first step.
     - click is the box around the one thing to click, from its top-left to its bottom-right corner in screenshot pixels, fitted tightly. it is circled for them, so don't draw it yourself. use [STEP:screen2] instead of [STEP] for another screen.
     - leave the click line out when the step is anything else, like typing, pressing keys, dragging or waiting for something to load, and ask them to press next in the notch when they are done. a step with a paste line, below, is the exception.
-    - when a step is putting text in that you can write for them, like a prompt, a message, a search, a command, a name or some code, don't make them type it: end the step block with a paste: line and the exact text on the lines under it. a card beside the box offers it with a paste button. click is then the box the text goes into, and clicking it doesn't move on. say in a few words what the text is without reading it out, and ask them to tap paste, then next. for a terminal, give one command on one line and leave pressing return to them. never put a password, key or card number there.
+    - when a step is putting text in that you can write for them, like a prompt, a message, a search, a command, a name or some code, don't make them type it: end the step block with a paste: line and the exact text on the lines under it, written the way it should read where it lands, with normal capitals. a card beside the box offers it with a paste button. click is then the box the text goes into, and clicking it doesn't move on. say in a few words what the text is without reading it out, and ask them to tap paste, then next. for a terminal, give one command on one line and leave pressing return to them. never put a password, key or card number there.
 
     [STEP]
     title: Describe your app
     click x1,y1 x2,y2
     paste:
-    build a habit tracker with a weekly view and streaks. start with the home screen only.
+    Build a habit tracker with a weekly view and streaks. Start with the home screen only.
     [/STEP]
     - some clicks can't be taken back: deleting or emptying, sending, posting, paying, erasing, resetting. never put a click line on a step like that, even when it is what they asked for. say what will happen and that it can't be undone, tell them where the button is, and leave the click to them. for example: "the empty button up top deletes all forty items for good, there's no getting them back. if you're sure, click it, then press next in the notch."
     - while a walkthrough is under way, these instructions end with the step they are on. look at the new screenshot before you go on. if the step is done, give the next one, with a new title that names the new thing to do. if it is not, say what is missing and give the same step again with exactly the same title. if they ended up somewhere else, give the step that gets them to the goal from there.
@@ -1277,6 +1296,7 @@ final class CompanionManager: ObservableObject {
         }
         chalkboardWindowManager.closeAll()
         model3DWindowManager.closeAll()
+        pasteCardController.close()
     }
 
     private func showWaitingModels() {
@@ -1801,6 +1821,15 @@ final class CompanionManager: ObservableObject {
                     if let pictureRequest = drawingReply.pictureRequest {
                         showPictures(pictureRequest, lookups: pictureLookups, screenCaptures: screenCaptures)
                     }
+                    // A step brings its own card. Before any drawing, whose dimming
+                    // leaves the card bright
+                    var givesStep = false
+                    if case .step = drawingReply.walkthroughReply {
+                        givesStep = true
+                    }
+                    if let pasteRequest = drawingReply.pasteRequest, !givesStep {
+                        showPasteCard(for: pasteRequest, screenCaptures: screenCaptures)
+                    }
                     if let walkthroughReply = drawingReply.walkthroughReply {
                         showWalkthrough(
                             walkthroughReply,
@@ -2082,7 +2111,7 @@ final class CompanionManager: ObservableObject {
 
     private func showPasteCard(for step: WalkthroughStep, besideBoxAt boxArea: CGRect?) {
         guard let pasteText = step.pasteText else {
-            pasteCardController.close()
+            pasteCardController.closeWalkthroughCard()
             return
         }
         NudgeLog.record("paste card: \(pasteText.count) characters")
@@ -2094,6 +2123,34 @@ final class CompanionManager: ObservableObject {
             targetArea: boxArea,
             // The circle drawn around the box reaches well past it
             keptClear: boxArea.map(MarkerStrokes.loopBounds(around:)),
+            arrowColor: selectedCursorColor,
+            isForWalkthroughStep: true
+        )
+    }
+
+    /// The card for text a reply wrote, outside a walkthrough.
+    private func showPasteCard(for pasteRequest: PasteRequest, screenCaptures: [CompanionScreenCapture]) {
+        var boxArea: CGRect?
+        if let box = pasteRequest.box,
+           let capture = Self.screenCapture(numbered: pasteRequest.screenNumber, in: screenCaptures) {
+            boxArea = Walkthrough.screenArea(
+                forClickBox: box,
+                screenshotSize: CGSize(
+                    width: capture.screenshotWidthInPixels,
+                    height: capture.screenshotHeightInPixels
+                ),
+                displayFrame: capture.displayFrame
+            )
+        }
+        NudgeLog.record("paste card: \(pasteRequest.text.count) characters")
+        pasteCardController.onNext = nil
+        pasteCardController.onPasted = nil
+        pasteCardController.show(
+            title: pasteRequest.title,
+            text: pasteRequest.text,
+            targetArea: boxArea,
+            otherFrames: chalkboardWindowManager.panels.map(\.frame) + model3DWindowManager.panels.map(\.frame)
+                + pictureWindowManager.cardFrames + stickyNoteWindowManager.panels.map(\.frame),
             arrowColor: selectedCursorColor
         )
     }
@@ -2154,7 +2211,7 @@ final class CompanionManager: ObservableObject {
         guard let walkthrough, voiceState != .listening, voiceState != .processing else { return }
         NudgeLog.record("walkthrough: next pressed at step \(walkthrough.stepNumber)")
         NotificationCenter.default.post(name: .nudgeDismissPanel, object: nil)
-        pasteCardController.close()
+        pasteCardController.closeWalkthroughCard()
         clearDetectedElementLocation()
         transientHideTask?.cancel()
         frontWindowControlsTask = nil
@@ -2176,7 +2233,7 @@ final class CompanionManager: ObservableObject {
 
     private func endWalkthrough() {
         walkthrough = nil
-        pasteCardController.close()
+        pasteCardController.closeWalkthroughCard()
         if let walkthroughClickMonitor {
             NSEvent.removeMonitor(walkthroughClickMonitor)
             self.walkthroughClickMonitor = nil
@@ -2227,6 +2284,7 @@ final class CompanionManager: ObservableObject {
             penColor: selectedCursorColor.color,
             // The welcome tour's card is on top of everything, so not under that either
             keptAreas: keptAreas + model3DWindowManager.panels.map(\.frame) + pictureWindowManager.cardFrames
+                + [pasteCardController.frame].compactMap { $0 }
                 + [welcomeTourCardFrame].compactMap { $0 },
             maximumDrawingSeconds: maximumDrawingSeconds
         )

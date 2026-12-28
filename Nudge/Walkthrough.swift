@@ -25,7 +25,7 @@ nonisolated enum WalkthroughReply: Equatable {
 
     init?(block: String) {
         // Text to paste is kept as written, and nothing in it is read as a line of the step
-        let (stepText, pasteText) = Self.separatingPasteText(from: block)
+        let (stepText, pasteText) = PasteRequest.separatingPasteText(from: block, closingTag: "[/STEP]")
         let blockLines = stepText.split(whereSeparator: \.isNewline).map {
             $0.trimmingCharacters(in: .whitespaces)
         }
@@ -41,60 +41,29 @@ nonisolated enum WalkthroughReply: Equatable {
         self = .step(WalkthroughStep(
             goal: Self.value(named: "goal", in: blockLines),
             title: title,
-            clickBox: blockLines.compactMap(Self.clickBox(fromLine:)).first,
-            screenNumber: blockLines.first.flatMap(Self.screenNumber(fromOpeningLine:)),
+            clickBox: blockLines.compactMap { Self.box(named: "click", fromLine: $0) }.first,
+            screenNumber: blockLines.first.flatMap { Self.screenNumber(fromOpeningLine: $0, blockName: "STEP") },
             pasteText: pasteText
         ))
     }
 
-    /// Splits a block at its "paste:" line.
-    private static func separatingPasteText(from block: String) -> (stepText: String, pasteText: String?) {
-        var lines = block.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        guard let pasteLineIndex = lines.firstIndex(where: {
-            $0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("paste:")
-        }) else { return (block, nil) }
-
-        let stepText = lines[..<pasteLineIndex].joined(separator: "\n")
-        lines.removeFirst(pasteLineIndex)
-        lines[0] = String(lines[0].trimmingCharacters(in: .whitespaces).dropFirst("paste:".count))
-        if let lastLine = lines.last, let closingTag = lastLine.range(of: "[/STEP]") {
-            lines[lines.count - 1] = String(lastLine[..<closingTag.lowerBound])
-        }
-
-        // Control characters could act as key presses, in a terminal above all
-        lines = lines.map { line in
-            String(String.UnicodeScalarView(line.unicodeScalars.filter {
-                $0 == "\t" || !CharacterSet.controlCharacters.subtracting(CharacterSet(charactersIn: "\u{200D}")).contains($0)
-            }))
-        }
-
-        // A line break left at the end would press Return in some apps
-        func isBlank(_ line: String) -> Bool { line.trimmingCharacters(in: .whitespaces).isEmpty }
-        while let firstLine = lines.first, isBlank(firstLine) { lines.removeFirst() }
-        while let lastLine = lines.last, isBlank(lastLine) { lines.removeLast() }
-        if lines.count == 1 {
-            lines[0] = lines[0].trimmingCharacters(in: .whitespaces)
-        }
-        let pasteText = lines.joined(separator: "\n")
-        return (stepText, pasteText.isEmpty ? nil : pasteText)
-    }
-
-    private static func value(named name: String, in blockLines: [String]) -> String? {
+    static func value(named name: String, in blockLines: [String]) -> String? {
         let prefix = name + ":"
         guard let line = blockLines.first(where: { $0.lowercased().hasPrefix(prefix) }) else { return nil }
         let value = line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
         return value.isEmpty ? nil : value
     }
 
-    private static func screenNumber(fromOpeningLine line: String) -> Int? {
-        let openingPrefix = "[STEP:screen"
+    static func screenNumber(fromOpeningLine line: String, blockName: String) -> Int? {
+        let openingPrefix = "[" + blockName + ":screen"
         guard line.hasPrefix(openingPrefix) else { return nil }
         return Int(line.dropFirst(openingPrefix.count).prefix(while: \.isNumber))
     }
 
-    private static func clickBox(fromLine line: String) -> CGRect? {
-        guard line.lowercased().hasPrefix("click") else { return nil }
-        let coordinates = line.dropFirst("click".count)
+    /// The box on a line such as "click 60,2 96,22".
+    static func box(named keyword: String, fromLine line: String) -> CGRect? {
+        guard line.lowercased().hasPrefix(keyword) else { return nil }
+        let coordinates = line.dropFirst(keyword.count)
             .split(whereSeparator: { $0 == "," || $0 == ":" || $0.isWhitespace })
             .compactMap { Double($0) }
         guard coordinates.count == 4 else { return nil }

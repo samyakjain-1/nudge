@@ -57,6 +57,8 @@ nonisolated struct DrawingReply {
     let chalkboardTitlesToClose: [String]
     /// The 3D models to build, change or take down, one for each model block.
     let modelRequests: [Model3DRequest]
+    /// Text to put on a card for pasting, if any.
+    let pasteRequest: PasteRequest?
     /// What the arrow marks on Nudge's windows while the reply is explained.
     let guideCues: [GuideCue]
     /// Pictures to put up or take down, if any.
@@ -76,13 +78,14 @@ nonisolated struct DrawingReply {
     private static let modelBlockName = "MODEL"
     private static let pictureBlockName = "PICTURE"
     private static let marksBlockName = "MARKS"
+    private static let pasteBlockName = "PASTE"
     /// More than this would bury the screen in ink.
     private static let maximumMarkCount = 20
 
     /// What Claude has said before its first block, or nil while no block has
     /// started. Used on a reply that is still arriving.
     static func textBeforeDrawing(in partialReplyText: String) -> String? {
-        let openingRanges = [screenBlockName, chalkboardBlockName, notesBlockName, walkthroughBlockName, modelBlockName, pictureBlockName, marksBlockName].compactMap {
+        let openingRanges = [screenBlockName, chalkboardBlockName, notesBlockName, walkthroughBlockName, modelBlockName, pictureBlockName, marksBlockName, pasteBlockName].compactMap {
             partialReplyText.range(of: "[" + $0)
         }
         guard let firstOpeningIndex = openingRanges.map(\.lowerBound).min() else { return nil }
@@ -92,8 +95,19 @@ nonisolated struct DrawingReply {
 
     init(fullReplyText: String) {
         var remainingText = fullReplyText
-        // Taken out first, as text to paste may itself hold another block's name
-        let walkthroughBlock = Self.removeBlock(named: Self.walkthroughBlockName, from: &remainingText)
+        // Taken out first, as text to paste may itself hold another block's name,
+        // and whichever of the two opens first for the same reason
+        let walkthroughBlock: String?
+        let pasteBlock: String?
+        let pasteOpening = remainingText.range(of: "[" + Self.pasteBlockName)?.lowerBound
+        let walkthroughOpening = remainingText.range(of: "[" + Self.walkthroughBlockName)?.lowerBound
+        if let pasteOpening, pasteOpening < walkthroughOpening ?? remainingText.endIndex {
+            pasteBlock = Self.removeBlock(named: Self.pasteBlockName, from: &remainingText)
+            walkthroughBlock = Self.removeBlock(named: Self.walkthroughBlockName, from: &remainingText)
+        } else {
+            walkthroughBlock = Self.removeBlock(named: Self.walkthroughBlockName, from: &remainingText)
+            pasteBlock = Self.removeBlock(named: Self.pasteBlockName, from: &remainingText)
+        }
         let screenBlock = Self.removeBlock(named: Self.screenBlockName, from: &remainingText)
         var chalkboardBlocks: [String] = []
         while let chalkboardBlock = Self.removeBlock(named: Self.chalkboardBlockName, from: &remainingText) {
@@ -128,8 +142,9 @@ nonisolated struct DrawingReply {
         pictureRequest = PictureRequest(block: pictureBlocks.joined(separator: "\n"))
         stickyNotes = notesBlock.flatMap { StickyNotesRequest(block: $0) }
         walkthroughReply = walkthroughBlock.flatMap { WalkthroughReply(block: $0) }
+        pasteRequest = pasteBlock.flatMap { PasteRequest(block: $0) }
 
-        let blocks = ([screenBlock] + chalkboardBlocks + modelBlocks + pictureBlocks + marksBlocks + [notesBlock, walkthroughBlock]).compactMap { $0 }
+        let blocks = ([screenBlock] + chalkboardBlocks + modelBlocks + pictureBlocks + marksBlocks + [notesBlock, walkthroughBlock, pasteBlock]).compactMap { $0 }
         drawingBlock = blocks.isEmpty ? nil : blocks.joined(separator: "\n")
 
         let screenBlockLines = (screenBlock ?? "").split(whereSeparator: \.isNewline).map {
