@@ -21,6 +21,8 @@
 //      table: TCP and UDP
 //      | TCP | UDP
 //      order | kept | any order
+//      sketch: A lever
+//      line 40,120 360,90
 //      plot: sin(x) from 0 to 2pi
 //      [/BOARD]
 //
@@ -61,6 +63,8 @@ nonisolated struct ChalkboardContent: Equatable {
         case plot(FunctionPlot)
         /// The first row holds the column headings, and every row is as long as it.
         case table(title: String, rows: [[String]])
+        /// A freehand drawing, laid out on its own grid.
+        case sketch(title: String, shapes: [SketchShape])
     }
 
     var title: String?
@@ -80,6 +84,7 @@ nonisolated struct ChalkboardContent: Equatable {
     private static let maximumTableColumnCount = 5
     /// The headings and eight rows under them.
     private static let maximumTableRowCount = 9
+    private static let maximumSketchShapeCount = 60
     private static let maximumKeptAreaCount = 3
 
     /// Reads a board block. Lines it does not understand are skipped, and nil
@@ -112,6 +117,10 @@ nonisolated struct ChalkboardContent: Equatable {
             case .table(let title, let rows):
                 if let fullRows = Self.rowsOfEqualLength(rows) {
                     parsedSections.append(.table(title: title, rows: fullRows))
+                }
+            case .sketch(let title, let shapes):
+                if !shapes.isEmpty {
+                    parsedSections.append(.sketch(title: title, shapes: shapes))
                 }
             }
             openPart = .nothing
@@ -155,6 +164,9 @@ nonisolated struct ChalkboardContent: Equatable {
             } else if let title = Self.value(of: "table", in: line) {
                 closeOpenPart()
                 openPart = .table(title: title, rows: [])
+            } else if let title = Self.value(of: "sketch", in: line) {
+                closeOpenPart()
+                openPart = .sketch(title: title, shapes: [])
             } else {
                 switch openPart {
                 case .nothing:
@@ -172,6 +184,11 @@ nonisolated struct ChalkboardContent: Equatable {
                         rows.append(row)
                     }
                     openPart = .table(title: title, rows: rows)
+                case .sketch(let title, var shapes):
+                    if shapes.count < Self.maximumSketchShapeCount, let shape = SketchShape(line: line) {
+                        shapes.append(shape)
+                    }
+                    openPart = .sketch(title: title, shapes: shapes)
                 }
             }
         }
@@ -219,6 +236,7 @@ nonisolated struct ChalkboardContent: Equatable {
         case flow(nodes: [FlowNode], links: [FlowLink])
         case chart(isLineChart: Bool, title: String, points: [DataPoint])
         case table(title: String, rows: [[String]])
+        case sketch(title: String, shapes: [SketchShape])
     }
 
     /// The rest of a line that starts with "key:", or nil for any other line.

@@ -40,6 +40,10 @@ nonisolated enum NotchActivity: String, Equatable {
     case dictating = "Dictating"
     /// Shows the step number, with Next and Stop buttons in place of the word.
     case walkthrough = "Walkthrough"
+    /// Something just done for the user, named for a moment.
+    case copied = "Copied"
+    case pasted = "Pasted"
+    case typed = "Typed"
 }
 
 /// The state of the closed notch tab.

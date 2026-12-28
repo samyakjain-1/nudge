@@ -109,6 +109,14 @@ private struct NotchTabView: View {
         }
     }
 
+    /// The word beside the notch. What was copied still needs pasting, so the
+    /// keys for that follow it.
+    private var statusWord: Text {
+        guard let activity = notchTabState.activity, activity != .walkthrough else { return Text("") }
+        guard activity == .copied else { return Text(activity.rawValue) }
+        return Text("\(activity.rawValue) \(Text("⌘V").foregroundStyle(DS.Colors.textSecondary))")
+    }
+
     private var walkthroughButtons: some View {
         HStack(spacing: 6) {
             WalkthroughNotchButton(systemImageName: "arrow.right", helpText: "Next step") {
@@ -157,7 +165,7 @@ private struct NotchTabView: View {
                     .frame(width: iconAreaWidth)
                     .opacity(isExpanded ? 0 : 1)
 
-                Text(notchTabState.activity == .walkthrough ? "" : notchTabState.activity?.rawValue ?? "")
+                statusWord
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(notchTabState.activity?.color ?? DS.Colors.textPrimary)
                     // Leaves room for the stop button while speaking
@@ -443,12 +451,14 @@ final class NotchPanelManager: NSObject {
     private func observeNotchActivity() {
         notchActivityCancellable = companionManager.$isPushToTalkShortcutHeld
             .combineLatest(companionManager.$voiceState, companionManager.$walkthrough, companionManager.$isDictatingToApp)
-            .combineLatest(companionManager.$isSpeakingReply)
-            .map { inputs, isSpeakingReply -> NotchActivity? in
+            .combineLatest(companionManager.$isSpeakingReply, companionManager.$notchConfirmation)
+            .map { inputs, isSpeakingReply, notchConfirmation -> NotchActivity? in
                 let (isShortcutHeld, voiceState, walkthrough, isDictatingToApp) = inputs
                 if isDictatingToApp { return .dictating }
                 // The held keys count as listening before the microphone is ready
                 if isShortcutHeld || voiceState == .listening { return .listening }
+                // Briefly over anything Nudge is doing by itself, as it answers a click
+                if let notchConfirmation { return notchConfirmation }
                 // A walkthrough keeps its Next and Stop buttons while it is read out
                 if isSpeakingReply && walkthrough == nil { return .speaking }
                 if voiceState == .processing && !isSpeakingReply { return .thinking }

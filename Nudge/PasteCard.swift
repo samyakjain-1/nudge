@@ -109,6 +109,8 @@ final class PasteCardController {
     var onNext: (() -> Void)?
     /// The text has gone in, so the box no longer needs circling.
     var onPasted: (() -> Void)?
+    /// The text was copied or pasted, whichever card it was.
+    var onDelivered: ((NotchActivity) -> Void)?
 
     private(set) var panel: FloatingPanel?
     private var state = PasteCardState()
@@ -228,6 +230,7 @@ final class PasteCardController {
             pasteState.progress = .pasted
             NudgeLog.record("paste card: pasted \(text.count) characters")
             onPasted?()
+            onDelivered?(.pasted)
         }
     }
 
@@ -237,6 +240,7 @@ final class PasteCardController {
         NSPasteboard.general.setString(text, forType: .string)
         state.progress = .copied
         NudgeLog.record("paste card: copied \(text.count) characters")
+        onDelivered?(.copied)
     }
 }
 

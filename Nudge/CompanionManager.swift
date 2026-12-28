@@ -270,6 +270,9 @@ final class CompanionManager: ObservableObject {
 
     /// True from the dictation keys going down until the words are transcribed.
     @Published private(set) var isDictatingToApp = false
+    /// What was just done for the user, named by the widened notch for a moment.
+    @Published private(set) var notchConfirmation: NotchActivity?
+    private var notchConfirmationDismissalTask: Task<Void, Never>?
     /// True while the dictation keys are held down and being listened to.
     @Published private(set) var isHoldingToDictate = false {
         didSet { updateOnboardingMusicVolumeForListening() }
@@ -411,6 +414,7 @@ final class CompanionManager: ObservableObject {
         bindTranscriptionErrors()
         bindWelcomeTour()
         bindShortcutTransitions()
+        pasteCardController.onDelivered = { [weak self] delivery in self?.confirmInNotch(delivery) }
         bindSpeechModelStatus()
         bindVoiceModelStatus()
         loadVoiceModel()
@@ -987,6 +991,18 @@ final class CompanionManager: ObservableObject {
         Task {
             // The space keeps the next dictation from running into this one
             await FocusedAppTyper.type(spokenText + " ")
+            confirmInNotch(.typed)
+        }
+    }
+
+    /// Widens the notch to name what was just done, then lets it close again.
+    private func confirmInNotch(_ confirmation: NotchActivity) {
+        notchConfirmationDismissalTask?.cancel()
+        notchConfirmation = confirmation
+        notchConfirmationDismissalTask = Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            guard !Task.isCancelled else { return }
+            notchConfirmation = nil
         }
     }
 
@@ -1070,7 +1086,7 @@ final class CompanionManager: ObservableObject {
     you also have a black chalkboard that opens in a window, and you write and sketch on it. use it to explain something that is not on their screen or that needs structure, like how something works, a process, a comparison of numbers or a trend, and whenever the user asks for a board, diagram, flowchart or chart. draw on the screen for things they can see there, and use the board for ideas. never use a draw block and a board block in one reply, and use [POINT:none] with a board.
 
     you decide about the boards. they won't tell you when to use one, how many, or what should happen to the ones that are up, so work it out from what they are trying to do, every time. don't ask them about it and don't talk about it. if they do say what they want, that always wins.
-    - whether to use one: when they want to understand or learn something, like what a thing is, how it works, why it happens or how two things differ, put up a board almost every time, even when an article or search result about it is already on their screen, because a board shows how the pieces fit and their page may not. draw the idea itself, its parts and how they connect, the steps or the comparison, rather than sentences from what you say. with the board up, say only a few sentences that walk through it. skip the board for a quick fact, an opinion, small talk, a follow-up a board already up covers, where to click, or what something looks like, which a point, a drawing, a picture or a model shows better.
+    - whether to use one: when they want to understand or learn something, like what a thing is, how it works, why it happens or how two things differ, put up a board almost every time, even when an article or search result about it is already on their screen, because a board shows how the pieces fit and their page may not. draw the idea itself, its parts and how they connect, the steps or the comparison, or a sketch of the thing, rather than sentences from what you say. with the board up, say only a few sentences that walk through it. skip the board for a quick fact, an opinion, small talk, a follow-up a board already up covers, where to click, or what something looks like when a photo or a 3d model would show it better.
     - how many: usually one. things that belong together or are worth comparing go on one board. use separate boards when the parts are different kinds of thing that each need their own picture, and they would want to see them at the same time, like the steps of a process and a chart of its numbers. more than two is rare.
     - the boards that are up are listed at the very end of these instructions. a board from earlier that is not in that list was closed, so don't bring it back unless they return to it. whenever you reply, decide for each one that is up:
       - leave it, by not mentioning it, when it is still part of what they are working through or they may want to look back at it. a passing question about something else, or a reply that needs no board, is no reason to take it down.
@@ -1096,13 +1112,19 @@ final class CompanionManager: ObservableObject {
     table: a heading, optional
     | first thing | second thing
     speed | fast | slow
+    sketch: a heading, optional
+    circle yellow 50,40 24
+    label yellow 50,80 sun
     plot: sin(x) from 0 to 2pi
     [/BOARD]
 
-    - include only the parts you need, and they appear on the board in the order you write them. stick to one diagram, chart or table per board, two at the very most, so it stays big enough to read. plots are the exception.
+    - include only the parts you need, and they appear on the board in the order you write them. stick to one diagram, chart, table or sketch per board, two at the very most, so it stays big enough to read. plots are the exception.
     - to compare things side by side, or set facts out in rows and columns, use a table. the first line under table: is the column headings and each line after it is one row, with | between the cells. start the headings with | when the column of row names needs none. five columns and eight rows at most, a few words in a cell. use flow for things that happen in order or connect.
+    - to show the thing itself, what it looks like, where its parts are and what moves where, use a sketch: you draw it freehand on a grid of its own, 400 wide and 240 tall, with x from the left and y from the top. it suits things like the water cycle, how a lever or a sail works, the layers of the earth or the orbit of a moon. use flow instead when the boxes and their order are the point.
+    - sketch lines, one shape each: line x,y x,y … is straight strokes through points. curve x,y x,y x,y … is a smooth stroke through them. blob is a smooth closed outline, for clouds, cells, lakes and organs, and shape is a closed one with straight sides. circle x,y radius. oval x1,y1 x2,y2 and box x1,y1 x2,y2. arrow from to, or arrow from through to for a bend. label x,y words, which are centered there. a color may come right after the shape's name: white, yellow, blue, green or pink.
+    - draw a sketch big, using the whole grid, with eight to thirty shapes. give it enough points to look like what it is. keep labels to a word or two, put them in clear space and not on top of lines or each other, and label every part you are going to talk about.
     - bars and line are only for real numbers, ones you know or were given. never make numbers up, or give everything the same one, to have a chart: a board with just the diagram is better.
-    - give only the content. the app does the drawing and layout, so never give coordinates for anything on the board. keep is the one line with coordinates, and they are on their screen.
+    - give only the content. the app does the drawing and layout, so never give coordinates for anything on the board, except inside a sketch, which has its own grid. keep is the one other line with coordinates, and they are on their screen.
     - keep says what on their screen the board must not cover, as a box in screenshot pixels, so the board opens beside it. add it whenever there is something they are reading, watching or working in, even if your answer is not about it, like a picture, a table, a video or the text they are writing. fit the box to that thing, not the whole window, or there is nowhere left for the board. use up to three keep lines, put screen2 after the box for another screen, and leave keep out when nothing on screen matters.
     - boards that are up are in the screenshots, on top of whatever is behind them. when they ask about something that is already on a board, like where a curve crosses zero or which step comes next, show them on the board itself. for its writing, use a marks block. for a spot on a graph, draw on it with a draw block or point at it, using the exact pixels listed at the very end and a box about thirty pixels wide. never mark whatever is behind or beside the board instead.
     - when they ask you to move it or say it is in the way, send the whole board again with a line that says only move, and a keep line around what they want to see.

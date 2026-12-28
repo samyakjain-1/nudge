@@ -18,6 +18,7 @@ extension NotchActivity {
         case .speaking: return DS.Colors.notchSpeaking
         case .dictating: return DS.Colors.notchDictating
         case .walkthrough: return DS.Colors.textPrimary
+        case .copied, .pasted, .typed: return DS.Colors.success
         }
     }
 }
@@ -51,11 +52,33 @@ struct NotchActivityIndicator: View {
             }
         case .walkthrough:
             EmptyView()
+        case .copied, .pasted, .typed:
+            NotchCheckMark(color: activity.color)
         }
     }
 
     private var soundBars: some View {
         CursorWaveformView(cursorColor: activity.color, audioPowerLevel: audioPowerLevel)
+    }
+}
+
+/// A check mark that springs into place.
+private struct NotchCheckMark: View {
+    let color: Color
+
+    @State private var hasAppeared = false
+    @Environment(\.accessibilityReduceMotion) private var isReduceMotionOn
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundColor(color)
+            .scaleEffect(hasAppeared || isReduceMotionOn ? 1 : 0.3)
+            .onAppear {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.55).delay(0.1)) {
+                    hasAppeared = true
+                }
+            }
     }
 }
 

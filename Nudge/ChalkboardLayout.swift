@@ -168,6 +168,8 @@ struct ChalkboardLayout {
                 builder.addChart(title: title, points: points, isLineChart: true)
             case .table(let title, let rows):
                 builder.addTable(title: title, rows: rows)
+            case .sketch(let title, let shapes):
+                builder.addSketch(title: title, shapes: shapes)
             case .plot:
                 break
             }
@@ -329,6 +331,85 @@ struct ChalkboardLayout {
                 remainingWidth -= columnWidths[column]
             }
             return columnWidths
+        }
+
+        // MARK: Sketch
+
+        /// A freehand drawing, scaled from its grid to the width of the board.
+        /// Room nothing was drawn in above and below is left out.
+        mutating func addSketch(title: String, shapes: [SketchShape]) {
+            if !title.isEmpty {
+                let size = measure(title, fontSize: 22, maximumWidth: width)
+                write(title, in: CGRect(x: 0, y: cursorY, width: width, height: size.height), fontSize: 22, chalkColor: .yellow, alignment: .leading)
+                cursorY += size.height + 8
+            }
+
+            let labelFontSize: CGFloat = 19
+            // Room above and below for a label centered on the edge of the drawing
+            let margin: CGFloat = 16
+            let scale = width / SketchShape.gridWidth
+            let topOfDrawing = shapes.map(\.bounds.minY).min() ?? 0
+            let bottomOfDrawing = shapes.map(\.bounds.maxY).max() ?? 0
+            let drawingTop = cursorY + margin
+
+            func boardPoint(_ gridPoint: CGPoint) -> CGPoint {
+                CGPoint(x: gridPoint.x * scale, y: drawingTop + (gridPoint.y - topOfDrawing) * scale)
+            }
+            func boardFrame(_ gridFrame: CGRect) -> CGRect {
+                CGRect(origin: boardPoint(gridFrame.origin), size: CGSize(width: gridFrame.width * scale, height: gridFrame.height * scale))
+            }
+
+            for shape in shapes {
+                let chalkColor = Self.chalkColor(named: shape.colorName)
+
+                switch shape.kind {
+                case .line(let points):
+                    stroke(ChalkStrokes.lines(through: points.map(boardPoint), isClosed: false), chalkColor: chalkColor)
+                case .polygon(let points):
+                    stroke(ChalkStrokes.lines(through: points.map(boardPoint), isClosed: true), chalkColor: chalkColor)
+                case .curve(let points):
+                    stroke(ChalkStrokes.smooth(through: points.map(boardPoint), isClosed: false), chalkColor: chalkColor)
+                case .blob(let points):
+                    stroke(ChalkStrokes.smooth(through: points.map(boardPoint), isClosed: true), chalkColor: chalkColor)
+                case .box(let frame):
+                    stroke(ChalkStrokes.box(boardFrame(frame)), chalkColor: chalkColor)
+                case .oval(let frame):
+                    stroke(ChalkStrokes.oval(boardFrame(frame)), chalkColor: chalkColor)
+                case .circle(let center, let radius):
+                    let frame = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                    stroke(ChalkStrokes.oval(boardFrame(frame)), chalkColor: chalkColor)
+                case .arrow(let points):
+                    let start = boardPoint(points[0])
+                    let end = boardPoint(points[points.count - 1])
+                    let halfway = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+                    let through = points.count > 2 ? boardPoint(points[1]) : halfway
+                    // The control point that makes the curve pass through that point
+                    let controlPoint = CGPoint(x: through.x * 2 - halfway.x, y: through.y * 2 - halfway.y)
+                    stroke(ChalkStrokes.arrow(from: start, to: end, controlPoint: controlPoint), chalkColor: chalkColor)
+                case .label(let position, let words):
+                    let size = measure(words, fontSize: labelFontSize, maximumWidth: width / 2)
+                    let center = boardPoint(position)
+                    let frame = CGRect(
+                        x: min(max(0, center.x - size.width / 2), width - size.width),
+                        y: max(cursorY, center.y - size.height / 2),
+                        width: size.width,
+                        height: size.height
+                    )
+                    write(words, in: frame, fontSize: labelFontSize, chalkColor: chalkColor)
+                }
+            }
+
+            cursorY = drawingTop + (bottomOfDrawing - topOfDrawing) * scale + margin + ChalkboardLayout.sectionSpacing
+        }
+
+        private static func chalkColor(named colorName: String?) -> ChalkColor {
+            switch colorName {
+            case "yellow": return .yellow
+            case "blue": return .blue
+            case "green": return .green
+            case "pink": return .pink
+            default: return .white
+            }
         }
 
         // MARK: Flowchart
@@ -852,6 +933,64 @@ private enum ChalkStrokes {
                 y: start.y + (end.y - start.y) * progress + sideways.y * offset
             ))
         }
+    }
+
+    /// Straight strokes from point to point, back to the first when closed.
+    static func lines(through points: [CGPoint], isClosed: Bool) -> Path {
+        var path = Path()
+        path.move(to: points[0])
+        let corners = isClosed ? points + [points[0]] : points
+        for (start, end) in zip(corners, corners.dropFirst()) {
+            addTrembling(to: &path, from: start, to: end)
+        }
+        return path
+    }
+
+    /// A rounded stroke through every point (a Catmull-Rom spline).
+    static func smooth(through points: [CGPoint], isClosed: Bool) -> Path {
+        var path = Path()
+        path.move(to: points[0])
+        let segmentCount = isClosed ? points.count : points.count - 1
+
+        /// The neighbor of a segment, which wraps around a closed outline.
+        func point(_ index: Int) -> CGPoint {
+            isClosed ? points[(index + points.count) % points.count] : points[min(max(0, index), points.count - 1)]
+        }
+
+        for segment in 0..<segmentCount {
+            let before = point(segment - 1)
+            let start = point(segment)
+            let end = point(segment + 1)
+            let after = point(segment + 2)
+            path.addCurve(
+                to: end,
+                control1: CGPoint(x: start.x + (end.x - before.x) / 6, y: start.y + (end.y - before.y) / 6),
+                control2: CGPoint(x: end.x - (after.x - start.x) / 6, y: end.y - (after.y - start.y) / 6)
+            )
+        }
+        return path
+    }
+
+    /// An ellipse drawn a little unevenly, running past where it started.
+    static func oval(_ frame: CGRect) -> Path {
+        // Enough steps that a big circle does not show its corners
+        let stepCount = max(24, Int((frame.width + frame.height) / 9))
+        var path = Path()
+        for step in 0...(stepCount + 2) {
+            let angle = CGFloat(step) / CGFloat(stepCount) * 2 * .pi - .pi / 2
+            // A few slow swells around the way, as per-step tremble looks ragged
+            let wobble = 1 + sin(angle * 3 + frame.minX * 0.7 + frame.minY * 1.3) * 0.012
+            let point = CGPoint(
+                x: frame.midX + cos(angle) * frame.width / 2 * wobble,
+                y: frame.midY + sin(angle) * frame.height / 2 * wobble
+            )
+            if step == 0 {
+                path.move(to: point)
+            } else {
+                path.addLine(to: point)
+            }
+        }
+        return path
     }
 
     /// Four sides in one stroke, running a little past where it started.
