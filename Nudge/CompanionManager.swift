@@ -1185,7 +1185,7 @@ final class CompanionManager: ObservableObject {
     - on a 3d model, name a part with the same name you give it in the build line, or one listed for a model that is up. the arrow points at it and the part lights up.
     - for a picture card, name its find line or listed title, which marks the whole card. to show something inside a photo that is already up, use a draw block or point at it.
     - every time you explain with a board or model, add a marks block: usually three to six lines, one thing at a time, so most of what you talk about gets marked.
-    - talk through things in the order of your marks, and say each line's words exactly as you copy them. begin with a short sentence before the first one, while the board appears.
+    - talk through things in the order of your marks, and say each line's words exactly as you copy them. say all of it first, then the point tag, then the blocks, with nothing after the last block. open with a short sentence before the first marked thing, so the board has time to appear.
     - to walk them through or answer about a board or model that is already up, send only the marks block.
     - never mention the marks or the arrow. just explain.
 
@@ -1776,6 +1776,7 @@ final class CompanionManager: ObservableObject {
                     fadeOutOnboardingMusicAfterSpokenReply()
                 } else if let earlySpeechTask {
                     await earlySpeechTask.value
+                    speakTextAfterBlocks(wholeSpokenText: spokenText)
                 } else if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     await speakReply(spokenText)
                 }
@@ -1974,6 +1975,21 @@ final class CompanionManager: ObservableObject {
 
         textSpokenBeforeDrawing = textBeforeDrawing
         earlySpeechTask = Task { await speakReply(spokenText) }
+    }
+
+    /// Only what came before the first block was spoken early. Anything Claude
+    /// said after its blocks is added to the speech, or it would never be heard.
+    private func speakTextAfterBlocks(wholeSpokenText: String) {
+        guard !Task.isCancelled, let textSpokenBeforeDrawing else { return }
+        let alreadySpokenText = Self.parsePointingCoordinates(from: textSpokenBeforeDrawing).spokenText
+        guard wholeSpokenText.hasPrefix(alreadySpokenText) else { return }
+
+        let remainingText = wholeSpokenText.dropFirst(alreadySpokenText.count)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !remainingText.isEmpty, voicePlayer.continueSpeaking(with: remainingText) else { return }
+        NudgeLog.record("speech: \(remainingText.count) more characters after the blocks")
+        voiceState = .responding
+        followSpeechForNotch()
     }
 
     /// Stops the reply being fetched or spoken, and takes its drawing off the screen.
@@ -2576,29 +2592,45 @@ final class CompanionManager: ObservableObject {
         let screenNumber: Int?
     }
 
-    /// Parses a [POINT:x,y:label:screenN] or [POINT:none] tag from the end of Claude's response.
-    /// Returns the spoken text (tag removed) and the optional coordinate + label + screen number.
+    /// Parses the [POINT:x,y:label:screenN] or [POINT:none] tag in Claude's response.
+    /// Returns the spoken text (tags removed) and the optional coordinate + label + screen number.
+    /// The tag is asked for at the very end, but Claude sometimes carries on
+    /// after its blocks, which leaves it in the middle of what is said.
     static func parsePointingCoordinates(from responseText: String) -> PointingParseResult {
-        // Match [POINT:none] or [POINT:123,456:label] or [POINT:123,456:label:screen2]
-        let pattern = #"\[POINT:(?:none|(\d+)\s*,\s*(\d+)(?::([^\]:\s][^\]:]*?))?(?::screen(\d+))?)\]\s*$"#
+        let wholeText = NSRange(responseText.startIndex..., in: responseText)
+        let tagRanges = (try? NSRegularExpression(pattern: #"\[POINT:[^\]]*\]"#))?
+            .matches(in: responseText, range: wholeText)
+            .compactMap { Range($0.range, in: responseText) } ?? []
+
+        var textPieces: [Substring] = []
+        var pieceStart = responseText.startIndex
+        for tagRange in tagRanges {
+            textPieces.append(responseText[pieceStart..<tagRange.lowerBound])
+            pieceStart = tagRange.upperBound
+        }
+        textPieces.append(responseText[pieceStart...])
+        let spokenText = textPieces
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+            // Taking blocks out of a reply leaves runs of empty lines
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+
+        // Match [POINT:123,456:label] or [POINT:123,456:label:screen2]
+        let pattern = #"\[POINT:\s*(\d+)\s*,\s*(\d+)(?::([^\]:\s][^\]:]*?))?(?::screen(\d+))?\]"#
 
         guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
-              let match = regex.firstMatch(in: responseText, range: NSRange(responseText.startIndex..., in: responseText)) else {
-            // No tag found at all
-            return PointingParseResult(spokenText: responseText, coordinate: nil, elementLabel: nil, screenNumber: nil)
-        }
-
-        // Remove the tag from the spoken text
-        let tagRange = Range(match.range, in: responseText)!
-        let spokenText = String(responseText[..<tagRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Check if it's [POINT:none]
-        guard match.numberOfRanges >= 3,
+              let match = regex.matches(in: responseText, range: wholeText).last,
               let xRange = Range(match.range(at: 1), in: responseText),
               let yRange = Range(match.range(at: 2), in: responseText),
               let x = Double(responseText[xRange]),
               let y = Double(responseText[yRange]) else {
-            return PointingParseResult(spokenText: spokenText, coordinate: nil, elementLabel: "none", screenNumber: nil)
+            return PointingParseResult(
+                spokenText: spokenText,
+                coordinate: nil,
+                elementLabel: tagRanges.isEmpty ? nil : "none",
+                screenNumber: nil
+            )
         }
 
         var elementLabel: String? = nil

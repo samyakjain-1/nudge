@@ -18,6 +18,10 @@ final class PhononVoicePlayer {
     /// Kept alive so their audio finishes playing.
     private var sentencePlayers: [(player: AVAudioPlayer, secondsIntoSpeech: TimeInterval)] = []
     private var generationTask: Task<Void, Never>?
+    private var sentencesWaitingToBeMade: [String] = []
+    /// How the speech under way sounds and is subtitled, for adding to it.
+    private var speakingVoice: NudgeVoiceOption?
+    private var speakingSubtitles: (style: SubtitleStyle, accentColor: Color)?
     /// Both on the `CACurrentMediaTime` clock. Nil before anything is spoken.
     private var speechStartTime: CFTimeInterval?
     private var speechEndTime: CFTimeInterval = 0
@@ -67,20 +71,40 @@ final class PhononVoicePlayer {
         try Task.checkCancellation()
         guard thisSpeechNumber == speechNumber else { throw CancellationError() }
         try play(firstSamples, saying: firstSentence)
+        speakingVoice = voice
+        speakingSubtitles = subtitleStyle.map { (style: $0, accentColor: accentColor) }
+        showSubtitles()
 
-        if let subtitleStyle {
-            subtitleOverlayManager.show(
-                words: { [weak self] in self?.spokenWords ?? [] },
-                style: subtitleStyle,
-                accentColor: accentColor,
-                playbackTime: { [weak self] in self?.playbackTime }
-            )
+        sentencesWaitingToBeMade = Array(sentences.dropFirst())
+        makeWaitingSentences(voice: voice)
+    }
+
+    /// Adds `text` to the reply being spoken, or just spoken.
+    /// - Returns: false if there is none, as when it was stopped.
+    func continueSpeaking(with text: String) -> Bool {
+        guard speechStartTime != nil, let speakingVoice else { return false }
+        let sentences = SpeechPieces.sentences(in: text)
+        guard !sentences.isEmpty else { return false }
+
+        let hadFinished = !isPlaying
+        sentencesWaitingToBeMade += sentences
+        if !isMakingSpeech {
+            makeWaitingSentences(voice: speakingVoice)
         }
+        // They hide themselves when the voice stops
+        if hadFinished {
+            showSubtitles()
+        }
+        return true
+    }
 
+    private func makeWaitingSentences(voice: NudgeVoiceOption) {
+        let thisSpeechNumber = speechNumber
         isMakingSpeech = true
         generationTask = Task {
             do {
-                for sentence in sentences.dropFirst() {
+                while !sentencesWaitingToBeMade.isEmpty {
+                    let sentence = sentencesWaitingToBeMade.removeFirst()
                     let samples = try await Self.sound(of: sentence, voice: voice)
                     guard thisSpeechNumber == speechNumber else { return }
                     try play(samples, saying: sentence)
@@ -92,6 +116,16 @@ final class PhononVoicePlayer {
                 isMakingSpeech = false
             }
         }
+    }
+
+    private func showSubtitles() {
+        guard let speakingSubtitles else { return }
+        subtitleOverlayManager.show(
+            words: { [weak self] in self?.spokenWords ?? [] },
+            style: speakingSubtitles.style,
+            accentColor: speakingSubtitles.accentColor,
+            playbackTime: { [weak self] in self?.playbackTime }
+        )
     }
 
     func hideSubtitles() {
@@ -107,6 +141,7 @@ final class PhononVoicePlayer {
         speechNumber += 1
         generationTask?.cancel()
         generationTask = nil
+        sentencesWaitingToBeMade = []
         sentencePlayers.forEach { $0.player.stop() }
         sentencePlayers = []
         speechStartTime = nil
