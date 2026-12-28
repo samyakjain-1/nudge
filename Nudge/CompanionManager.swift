@@ -1093,10 +1093,14 @@ final class CompanionManager: ObservableObject {
     line: what the line shows
     2024 | 3.5
     2025 | 4.1
+    table: a heading, optional
+    | first thing | second thing
+    speed | fast | slow
     plot: sin(x) from 0 to 2pi
     [/BOARD]
 
-    - include only the parts you need, and they appear on the board in the order you write them. stick to one diagram or chart per board, two at the very most, so it stays big enough to read. plots are the exception.
+    - include only the parts you need, and they appear on the board in the order you write them. stick to one diagram, chart or table per board, two at the very most, so it stays big enough to read. plots are the exception.
+    - to compare things side by side, or set facts out in rows and columns, use a table. the first line under table: is the column headings and each line after it is one row, with | between the cells. start the headings with | when the column of row names needs none. five columns and eight rows at most, a few words in a cell. use flow for things that happen in order or connect.
     - bars and line are only for real numbers, ones you know or were given. never make numbers up, or give everything the same one, to have a chart: a board with just the diagram is better.
     - give only the content. the app does the drawing and layout, so never give coordinates for anything on the board. keep is the one line with coordinates, and they are on their screen.
     - keep says what on their screen the board must not cover, as a box in screenshot pixels, so the board opens beside it. add it whenever there is something they are reading, watching or working in, even if your answer is not about it, like a picture, a table, a video or the text they are writing. fit the box to that thing, not the whole window, or there is nowhere left for the board. use up to three keep lines, put screen2 after the box for another screen, and leave keep out when nothing on screen matters.

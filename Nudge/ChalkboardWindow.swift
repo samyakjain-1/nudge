@@ -484,6 +484,9 @@ struct ChalkboardView: View {
                         if boardStyle == .paper, let boxFrame = layout.boxFramesByElementIndex[elementIndex] {
                             boxTint(boxFrame, elementIndex: elementIndex, progress: progress)
                         }
+                        if let tint = layout.tintsByElementIndex[elementIndex] {
+                            headingTint(tint, progress: progress)
+                        }
                         elementView(element, progress: progress)
                     }
 
@@ -548,6 +551,15 @@ struct ChalkboardView: View {
             .fill(BoardStyle.boxTints[boxNumber % BoardStyle.boxTints.count].opacity(0.55))
             .frame(width: boxFrame.width, height: boxFrame.height)
             .offset(x: boxFrame.minX, y: boxFrame.minY)
+            .opacity(Double(progress))
+    }
+
+    /// The color behind a table heading, which comes in as it is written.
+    private func headingTint(_ tint: ChalkboardLayout.Tint, progress: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: DS.CornerRadius.small)
+            .fill(boardStyle.color(for: tint.chalkColor).opacity(0.18))
+            .frame(width: tint.frame.width, height: tint.frame.height)
+            .offset(x: tint.frame.minX, y: tint.frame.minY)
             .opacity(Double(progress))
     }
 

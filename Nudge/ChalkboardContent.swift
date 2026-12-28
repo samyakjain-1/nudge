@@ -18,6 +18,9 @@
 //      html | 0.4
 //      line: Visitors
 //      jan | 10
+//      table: TCP and UDP
+//      | TCP | UDP
+//      order | kept | any order
 //      plot: sin(x) from 0 to 2pi
 //      [/BOARD]
 //
@@ -56,6 +59,8 @@ nonisolated struct ChalkboardContent: Equatable {
         case barChart(title: String, points: [DataPoint])
         case lineChart(title: String, points: [DataPoint])
         case plot(FunctionPlot)
+        /// The first row holds the column headings, and every row is as long as it.
+        case table(title: String, rows: [[String]])
     }
 
     var title: String?
@@ -72,6 +77,9 @@ nonisolated struct ChalkboardContent: Equatable {
     private static let maximumFlowNodeCount = 14
     private static let maximumDataPointCount = 12
     private static let maximumPlotCount = 9
+    private static let maximumTableColumnCount = 5
+    /// The headings and eight rows under them.
+    private static let maximumTableRowCount = 9
     private static let maximumKeptAreaCount = 3
 
     /// Reads a board block. Lines it does not understand are skipped, and nil
@@ -100,6 +108,10 @@ nonisolated struct ChalkboardContent: Equatable {
                     parsedSections.append(isLineChart
                         ? .lineChart(title: title, points: points)
                         : .barChart(title: title, points: points))
+                }
+            case .table(let title, let rows):
+                if let fullRows = Self.rowsOfEqualLength(rows) {
+                    parsedSections.append(.table(title: title, rows: fullRows))
                 }
             }
             openPart = .nothing
@@ -140,6 +152,9 @@ nonisolated struct ChalkboardContent: Equatable {
             } else if let title = Self.value(of: "line", in: line) {
                 closeOpenPart()
                 openPart = .chart(isLineChart: true, title: title, points: [])
+            } else if let title = Self.value(of: "table", in: line) {
+                closeOpenPart()
+                openPart = .table(title: title, rows: [])
             } else {
                 switch openPart {
                 case .nothing:
@@ -152,6 +167,11 @@ nonisolated struct ChalkboardContent: Equatable {
                         points.append(point)
                     }
                     openPart = .chart(isLineChart: isLineChart, title: title, points: points)
+                case .table(let title, var rows):
+                    if rows.count < Self.maximumTableRowCount, let row = Self.tableRow(fromLine: line) {
+                        rows.append(row)
+                    }
+                    openPart = .table(title: title, rows: rows)
                 }
             }
         }
@@ -198,6 +218,7 @@ nonisolated struct ChalkboardContent: Equatable {
         case nothing
         case flow(nodes: [FlowNode], links: [FlowLink])
         case chart(isLineChart: Bool, title: String, points: [DataPoint])
+        case table(title: String, rows: [[String]])
     }
 
     /// The rest of a line that starts with "key:", or nil for any other line.
@@ -238,6 +259,33 @@ nonisolated struct ChalkboardContent: Equatable {
             guard !identifier.isEmpty, !label.isEmpty, addNodeIfNew(identifier),
                   let nodeIndex = nodes.firstIndex(where: { $0.identifier == identifier }) else { return }
             nodes[nodeIndex].label = label
+        }
+    }
+
+    /// "cell | cell | cell". A line that starts with "|" has an empty first
+    /// cell, unless it ends with one too, which is how Markdown writes rows.
+    private static func tableRow(fromLine line: String) -> [String]? {
+        guard line.contains("|") else { return nil }
+        var rowText = Substring(line)
+        if rowText.count > 1 && rowText.hasPrefix("|") && rowText.hasSuffix("|") {
+            rowText = rowText.dropFirst().dropLast()
+        }
+        let cells = rowText
+            .split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        // Not the line of dashes Markdown puts under the headings
+        guard cells.contains(where: { cell in !cell.allSatisfy { "-:".contains($0) } }) else { return nil }
+        return Array(cells.prefix(maximumTableColumnCount))
+    }
+
+    /// The rows with blank cells added where short, or nil if they make no table.
+    private static func rowsOfEqualLength(_ rows: [[String]]) -> [[String]]? {
+        let columnCount = rows.map(\.count).max() ?? 0
+        guard columnCount > 1 else { return nil }
+        return rows.enumerated().map { rowIndex, row in
+            let blanks = Array(repeating: "", count: columnCount - row.count)
+            // Headings that are one short leave out the one over the row names
+            return rowIndex == 0 && blanks.count == 1 ? blanks + row : row + blanks
         }
     }
 

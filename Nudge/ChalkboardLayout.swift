@@ -50,7 +50,14 @@ struct ChalkboardLayout {
     let graphs: [Graph]
     /// Which of the elements are the outlines of flowchart boxes, with each box.
     let boxFramesByElementIndex: [Int: CGRect]
+    /// The color behind a table's heading, by the element that writes it.
+    let tintsByElementIndex: [Int: Tint]
     let height: CGFloat
+
+    struct Tint {
+        let frame: CGRect
+        let chalkColor: ChalkColor
+    }
 
     private static let sectionSpacing: CGFloat = 26
 
@@ -159,6 +166,8 @@ struct ChalkboardLayout {
                 builder.addChart(title: title, points: points, isLineChart: false)
             case .lineChart(let title, let points):
                 builder.addChart(title: title, points: points, isLineChart: true)
+            case .table(let title, let rows):
+                builder.addTable(title: title, rows: rows)
             case .plot:
                 break
             }
@@ -168,6 +177,7 @@ struct ChalkboardLayout {
         elements = builder.elements
         graphs = builder.graphs
         boxFramesByElementIndex = builder.boxFramesByElementIndex
+        tintsByElementIndex = builder.tintsByElementIndex
         height = max(0, builder.cursorY - Self.sectionSpacing)
     }
 
@@ -176,6 +186,7 @@ struct ChalkboardLayout {
         var elements: [ChalkboardElement] = []
         var graphs: [Graph] = []
         var boxFramesByElementIndex: [Int: CGRect] = [:]
+        var tintsByElementIndex: [Int: Tint] = [:]
         /// The top of the next section.
         var cursorY: CGFloat = 0
         /// The words already written on arrows, which later ones stay clear of.
@@ -226,6 +237,98 @@ struct ChalkboardLayout {
             let size = measure(text, fontSize: 21, maximumWidth: width - 8)
             write(text, in: CGRect(x: 0, y: cursorY, width: width, height: size.height), fontSize: 21, alignment: .leading)
             cursorY += size.height + ChalkboardLayout.sectionSpacing - 12
+        }
+
+        // MARK: Table
+
+        /// Ruled rows and columns, with the first row as their headings.
+        mutating func addTable(title: String, rows: [[String]]) {
+            if !title.isEmpty {
+                let size = measure(title, fontSize: 22, maximumWidth: width)
+                write(title, in: CGRect(x: 0, y: cursorY, width: width, height: size.height), fontSize: 22, chalkColor: .yellow, alignment: .leading)
+                cursorY += size.height + 8
+            }
+
+            let fontSize: CGFloat = 19
+            let cellPadding: CGFloat = 9
+            let columns = rows[0].indices
+
+            // How wide each column would be with nothing wrapped
+            let unwrappedWidths = columns.map { column in
+                let widestCell = rows.map { measure($0[column], fontSize: fontSize, maximumWidth: .greatestFiniteMagnitude).width }.max() ?? 0
+                return max(70, widestCell + cellPadding * 2)
+            }
+            let columnWidths = Self.columnWidths(fitting: unwrappedWidths, into: width)
+            let rowHeights = rows.map { row in
+                let tallestCell = columns.map { column in
+                    measure(row[column], fontSize: fontSize, maximumWidth: columnWidths[column] - cellPadding * 2 - 6).height
+                }.max() ?? 0
+                return tallestCell + cellPadding * 2
+            }
+
+            let columnLefts = columnWidths.reduce(into: [CGFloat(0)]) { lefts, columnWidth in lefts.append(lefts[lefts.count - 1] + columnWidth) }
+            let rowTops = rowHeights.reduce(into: [cursorY]) { tops, rowHeight in tops.append(tops[tops.count - 1] + rowHeight) }
+            let tableRight = columnLefts[columnLefts.count - 1]
+            let tableBottom = rowTops[rowTops.count - 1]
+
+            for (lineIndex, y) in rowTops.enumerated() {
+                stroke(
+                    ChalkStrokes.line(from: CGPoint(x: 0, y: y), to: CGPoint(x: tableRight, y: y)),
+                    lineWidth: lineIndex == 1 ? 2.8 : 1.8
+                )
+            }
+            for x in columnLefts {
+                stroke(ChalkStrokes.line(from: CGPoint(x: x, y: cursorY), to: CGPoint(x: x, y: tableBottom)), lineWidth: 1.8)
+            }
+
+            let headingColors: [ChalkColor] = [.green, .pink, .yellow, .blue]
+            for (rowIndex, row) in rows.enumerated() {
+                for column in columns where !row[column].isEmpty {
+                    let textWidth = columnWidths[column] - cellPadding * 2
+                    let textHeight = measure(row[column], fontSize: fontSize, maximumWidth: textWidth - 6).height
+                    // The first column names the rows
+                    var chalkColor: ChalkColor = column == 0 ? .blue : .white
+                    if rowIndex == 0 {
+                        chalkColor = column == 0 ? .blue : headingColors[(column - 1) % headingColors.count]
+                        tintsByElementIndex[elements.count] = Tint(
+                            frame: CGRect(x: columnLefts[column], y: rowTops[0], width: columnWidths[column], height: rowHeights[0]).insetBy(dx: 3, dy: 3),
+                            chalkColor: chalkColor
+                        )
+                    }
+                    write(
+                        row[column],
+                        in: CGRect(
+                            x: columnLefts[column] + cellPadding,
+                            y: rowTops[rowIndex] + (rowHeights[rowIndex] - textHeight) / 2,
+                            width: textWidth,
+                            height: textHeight
+                        ),
+                        fontSize: fontSize,
+                        chalkColor: chalkColor
+                    )
+                }
+            }
+
+            cursorY = tableBottom + ChalkboardLayout.sectionSpacing
+        }
+
+        /// Columns that fit the board. Spare room is shared out, up to a little
+        /// over twice their width. When short, narrow columns keep their width and the wide
+        /// ones share what is left, and wrap.
+        private static func columnWidths(fitting unwrappedWidths: [CGFloat], into availableWidth: CGFloat) -> [CGFloat] {
+            let totalWidth = unwrappedWidths.reduce(0, +)
+            if totalWidth <= availableWidth {
+                let stretch = min(2.2, availableWidth / totalWidth)
+                return unwrappedWidths.map { $0 * stretch }
+            }
+            var columnWidths = unwrappedWidths
+            var remainingWidth = availableWidth
+            let narrowestFirst = unwrappedWidths.indices.sorted { unwrappedWidths[$0] < unwrappedWidths[$1] }
+            for (position, column) in narrowestFirst.enumerated() {
+                columnWidths[column] = min(unwrappedWidths[column], remainingWidth / CGFloat(narrowestFirst.count - position))
+                remainingWidth -= columnWidths[column]
+            }
+            return columnWidths
         }
 
         // MARK: Flowchart
