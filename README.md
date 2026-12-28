@@ -9,9 +9,9 @@ An AI helper that lives at your Mac's notch. Hold **Control + Option**, ask a qu
 ## What it does
 
 - **Points and draws:** the arrow flies to buttons and links on any monitor, and can circle, underline and write on your screen. While you wait, bubbles beside it show what it heard and what it is busy with.
-- **Chalkboards:** sketches flowcharts, tables, charts, function graphs and freehand drawings in their own windows.
+- **Chalkboards:** sketches flowcharts, tables, charts, function graphs and freehand drawings in their own windows. Click a flowchart box to hear more about it.
 - **3D models:** builds a model you can turn and click, part by part, or the surface of a math function.
-- **Shows what it means:** while it explains, the arrow circles, underlines or highlights the part of the chalkboard, model or picture it is talking about, and a thin line on the window shows how far the explanation has got.
+- **Shows what it means:** while it explains, the arrow circles, underlines or highlights the part of the chalkboard, model or picture it is talking about, and a thin line on the window shows how far the explanation has got. Ask about a page or an email in front of you and it highlights the words as it goes.
 - **Pictures:** puts a photo from Wikipedia on a small card for quick reference.
 - **Sticky notes:** leaves shortcuts, steps and values on screen for later.
 - **Writes and pastes:** ask for a reply, a prompt, a command or some code and it comes on a card that pastes it with one tap. Walkthroughs use it for anything you would have to type.

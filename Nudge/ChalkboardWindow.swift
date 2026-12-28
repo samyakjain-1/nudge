@@ -278,6 +278,9 @@ final class ChalkboardWindowManager {
         return drawingDuration
     }
 
+    /// Called when the user asks to hear more about a flowchart box.
+    var onBoxAskedAbout: ((_ boxLabel: String, _ boardTitle: String?) -> Void)?
+
     /// The lines of the boards the last reply put up or changed.
     private(set) var progressesOfBoardsLastShown: [ExplanationProgress] = []
 
@@ -421,7 +424,10 @@ final class ChalkboardWindowManager {
                 // However much there is, it is all drawn within the time given
                 maximumDrawingDuration: maximumDrawingSeconds / Double(max(1, boards.count)),
                 isAlreadyDrawn: isAlreadyDrawn,
-                explanationProgress: board.explanationProgress
+                explanationProgress: board.explanationProgress,
+                onAskAbout: { [weak self, weak board] boxLabel in
+                    self?.onBoxAskedAbout?(boxLabel, board?.content.title)
+                }
             )
             if !isAlreadyDrawn { drawingDelay += chalkboardView.penTimeline.duration }
 
@@ -459,7 +465,9 @@ struct ChalkboardView: View {
     /// Shows everything at once, for a board that was already up.
     var isAlreadyDrawn = false
     var explanationProgress: ExplanationProgress?
+    var onAskAbout: ((String) -> Void)?
 
+    @State private var selectedBoxElementIndex: Int?
     @State private var drawingStartDate = Date()
     @State private var hasFinishedDrawing = false
     @AppStorage(BoardStyle.storageKey) private var boardStyle: BoardStyle = .chalk
@@ -512,6 +520,11 @@ struct ChalkboardView: View {
             }
             .offset(x: contentPadding, y: contentPadding)
             .allowsHitTesting(false)
+
+            // Not before a box is on the board
+            if isDrawingFinished, onAskAbout != nil {
+                boxButtons
+            }
 
             closeButton
                 .frame(width: boardSize.width - 18, alignment: .trailing)
@@ -567,6 +580,55 @@ struct ChalkboardView: View {
         .buttonStyle(.plain)
         .pointerCursor()
         .accessibilityLabel("Close board")
+    }
+
+    /// A click on a flowchart box picks it out and offers to say more about it,
+    /// so that a stray click asks nothing.
+    @ViewBuilder
+    private var boxButtons: some View {
+        ForEach(layout.boxFramesByElementIndex.keys.sorted(), id: \.self) { elementIndex in
+            if let boxFrame = layout.boxFramesByElementIndex[elementIndex],
+               let boxLabel = layout.boxLabelsByElementIndex[elementIndex] {
+                let isSelected = selectedBoxElementIndex == elementIndex
+                Button {
+                    selectedBoxElementIndex = isSelected ? nil : elementIndex
+                } label: {
+                    RoundedRectangle(cornerRadius: DS.CornerRadius.small)
+                        .strokeBorder(isSelected ? boardStyle.penColor(arrowColor: penColor) : .clear, lineWidth: 3)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .accessibilityLabel("Box: \(boxLabel)")
+                .frame(width: boxFrame.width + 10, height: boxFrame.height + 10)
+                .offset(x: contentPadding + boxFrame.minX - 5, y: contentPadding + boxFrame.minY - 5)
+            }
+        }
+
+        if let selectedBoxElementIndex,
+           let boxFrame = layout.boxFramesByElementIndex[selectedBoxElementIndex],
+           let boxLabel = layout.boxLabelsByElementIndex[selectedBoxElementIndex] {
+            // Under the box, or over it where there is no room under
+            let isRoomUnder = contentPadding + boxFrame.maxY + 40 < boardSize.height
+            Button {
+                self.selectedBoxElementIndex = nil
+                onAskAbout?(boxLabel)
+            } label: {
+                Text("tell me more")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(DS.Colors.accent))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .position(
+                x: contentPadding + boxFrame.midX,
+                y: contentPadding + (isRoomUnder ? boxFrame.maxY + 22 : boxFrame.minY - 22)
+            )
+        }
     }
 
     /// The color behind a flowchart box, which fills in as its outline is drawn.

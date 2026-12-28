@@ -26,21 +26,24 @@ struct GuideMarkView: View {
         }
     }
 
+    /// The overlay counts down from the screen's top-left corner.
+    private func overlayFrame(_ frame: CGRect) -> CGRect {
+        CGRect(x: frame.minX - screenFrame.minX, y: screenFrame.maxY - frame.maxY, width: frame.width, height: frame.height)
+    }
+
     private func markView(_ mark: GuideMark, elapsedTime: TimeInterval) -> some View {
-        // The overlay counts down from the screen's top-left corner
-        let targetFrame = CGRect(
-            x: mark.target.frame.minX - screenFrame.minX,
-            y: screenFrame.maxY - mark.target.frame.maxY,
-            width: mark.target.frame.width,
-            height: mark.target.frame.height
-        )
+        let targetFrame = overlayFrame(mark.target.frame)
+        let lineFrames = mark.target.lineFrames.map(overlayFrame)
         let departurePoint = CGPoint(
             x: mark.departurePoint.x - screenFrame.minX,
             y: screenFrame.maxY - mark.departurePoint.y
         )
         // Parts of a model are pointed at, and lit up in the model itself
         let kind = mark.target.shape == .part ? GuideCue.Kind.point : mark.kind
-        let strokePath = Self.strokePath(kind: kind, shape: mark.target.shape, around: targetFrame)
+        let strokePath = Self.strokePath(kind: kind, shape: mark.target.shape, around: targetFrame, lineFrames: lineFrames)
+        // The highlighter is as wide as one line of what it goes over
+        let highlightedLineHeight = lineFrames.first?.height ?? targetFrame.height
+        let isWriting = mark.target.shape == .writing || mark.target.shape == .screenText
         let penTimeline = PenTimeline(penPaths: [strokePath], restingPoint: departurePoint, maximumDuration: 1.1)
         let progress = penTimeline.progress(ofStroke: 0, at: elapsedTime)
 
@@ -49,10 +52,10 @@ struct GuideMarkView: View {
 
         return ZStack(alignment: .topLeading) {
             switch kind {
-            case .highlight where mark.target.shape == .writing:
+            case .highlight where isWriting:
                 strokePath
                     .trim(from: 0, to: progress)
-                    .stroke(DS.Colors.highlighterYellow.opacity(0.4), style: StrokeStyle(lineWidth: targetFrame.height + 4, lineCap: .butt))
+                    .stroke(DS.Colors.highlighterYellow.opacity(0.4), style: StrokeStyle(lineWidth: highlightedLineHeight + 4, lineCap: .butt))
             case .point:
                 pulsingRing(at: CGPoint(x: targetFrame.midX, y: targetFrame.midY), elapsedTime: elapsedTime, color: inkColor)
             default:
@@ -81,7 +84,12 @@ struct GuideMarkView: View {
             .position(center)
     }
 
-    static func strokePath(kind: GuideCue.Kind, shape: GuideTarget.Shape, around targetFrame: CGRect) -> Path {
+    static func strokePath(
+        kind: GuideCue.Kind,
+        shape: GuideTarget.Shape,
+        around targetFrame: CGRect,
+        lineFrames: [CGRect] = []
+    ) -> Path {
         var path = Path()
         if kind == .point {
             path.move(to: CGPoint(x: targetFrame.midX, y: targetFrame.midY))
@@ -93,18 +101,21 @@ struct GuideMarkView: View {
             path.addRoundedRect(in: outline, cornerSize: CGSize(width: 12, height: 12))
             return path
         }
-        switch kind {
-        case .circle:
+        if kind == .circle {
             return MarkerStrokes.loop(around: targetFrame.insetBy(dx: 2, dy: 1))
-        case .underline:
-            path.move(to: CGPoint(x: targetFrame.minX - 2, y: targetFrame.maxY + 2))
-            path.addQuadCurve(
-                to: CGPoint(x: targetFrame.maxX + 4, y: targetFrame.maxY + 1),
-                control: CGPoint(x: targetFrame.midX, y: targetFrame.maxY + 6)
-            )
-        case .highlight, .point:
-            path.move(to: CGPoint(x: targetFrame.minX - 4, y: targetFrame.midY))
-            path.addLine(to: CGPoint(x: targetFrame.maxX + 4, y: targetFrame.midY))
+        }
+        // One stroke for each line, in reading order
+        for lineFrame in lineFrames.isEmpty ? [targetFrame] : lineFrames {
+            if kind == .underline {
+                path.move(to: CGPoint(x: lineFrame.minX - 2, y: lineFrame.maxY + 2))
+                path.addQuadCurve(
+                    to: CGPoint(x: lineFrame.maxX + 4, y: lineFrame.maxY + 1),
+                    control: CGPoint(x: lineFrame.midX, y: lineFrame.maxY + 6)
+                )
+            } else {
+                path.move(to: CGPoint(x: lineFrame.minX - 4, y: lineFrame.midY))
+                path.addLine(to: CGPoint(x: lineFrame.maxX + 4, y: lineFrame.midY))
+            }
         }
         return path
     }

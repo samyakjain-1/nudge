@@ -19,11 +19,15 @@ struct GuideTarget: Equatable {
         case part
         /// A whole window, such as a picture card.
         case window
+        /// Words written on the user's own screen.
+        case screenText
     }
 
     /// In AppKit screen coordinates.
     var frame: CGRect
     var shape: Shape
+    /// For words on the screen, one frame for each line they run over.
+    var lineFrames: [CGRect] = []
 }
 
 enum GuideLookup: Equatable {

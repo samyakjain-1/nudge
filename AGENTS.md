@@ -80,6 +80,10 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 
 **Arrow Bubbles**: After push-to-talk, the words that were heard sit in a bubble beside the arrow until the reply is spoken or shown (only after release, as that is when they are transcribed; typed and automatic requests have none). A second bubble says when Nudge is searching the web, drawing or building a model, going by the search event and the blocks opened so far in the stream (`ArrowActivity`), and stays until that is on screen, so it can outlast the start of the voice. Both go when the pointer is busy, on a new request or if the request fails.
 
+**Marking the User's Screen**: When a reply puts up no new board or model, a `[MARKS]` target that is not on any Nudge window is looked for as writing on the user's screen: `ScreenTextFinder` reads the request's screenshots on the Mac with Vision and marks the words where they are, one stroke per line, without dimming. Claude is told to do this when what it explains is written in front of the user, instead of a board. A click or scroll in another app since the screenshot drops those marks. The first read after a rebuild takes about a minute while macOS compiles the recognizer, so `ScreenText.prepareRecognizer` runs at launch. The log gets word count and time only.
+
+**Asking About a Box**: Clicking a flowchart box on a board outlines it and shows "tell me more", which sends a spoken-style request about that box. Only flowchart boxes, once drawn, and not during the welcome tour.
+
 **Explanation Progress**: While a reply is spoken, the boards and models it put up or changed (or, with none, the ones it marks) show a thin line in the arrow color that fills with the voice: along a board's bottom margin and under a model's title. It goes by words said out of all the words being said, since the speech's length is not known until it has all been made (`ExplanationProgressFollower`). Esc or a new request removes it. Typed replies and the fallback voice have none.
 
 **Sticky Notes**: A `[NOTES]…[/NOTES]` block puts up paper notes, one small floating panel each (shared helpers in `FloatingWindowSupport`). Claude decides when to use them, for things the user will need again after the reply (shortcuts, steps, values, deadlines); the user is not asked. Claude gives the box a note is about; `StickyNotePlacement` puts the note beside it without covering it or other notes, or in a corner when there is no box. Notes stay until closed (close button, or Esc after clicking one), add to those already up unless the block says `clear`, and are capped at eight.
@@ -101,7 +105,7 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | File | Lines | Purpose |
 |------|-------|---------|
 | `NudgeApp.swift` | ~76 | App entry point. Uses `@NSApplicationDelegateAdaptor` with `CompanionAppDelegate` which creates `NotchPanelManager` and starts `CompanionManager`. No main window — the app lives entirely at the notch. |
-| `CompanionManager.swift` | ~2905 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, the spoken voice, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
+| `CompanionManager.swift` | ~2943 | Central state machine. Owns dictation, shortcut monitoring, screen capture, Claude API, the spoken voice, and overlay management. Tracks voice state (idle/listening/processing/responding), conversation history, model selection, arrow color, and cursor visibility. Coordinates the full push-to-talk → screenshot → Claude → TTS → pointing pipeline. |
 | `FunctionPlot.swift` | ~422 | Reads a `plot:` line, evaluates the function and cuts its curve into the pieces that fit on a graph. |
 | `FrontWindowControls.swift` | ~235 | Reads the front app's controls through Accessibility and formats them for Claude in each screenshot's pixels. |
 | `SubtitleOverlay.swift` | ~332 | Word timings, sentence splitting and the highlighted subtitle panel for spoken replies. |
@@ -130,18 +134,19 @@ The voice model (about 170 MB) is downloaded on first launch too, into `Models/p
 | `PenAnimation.swift` | ~198 | The timing that makes the pointer trace each stroke, and the pointer it draws with. |
 | `ScreenDrawingView.swift` | ~298 | Draws the marks as hand-drawn strokes and handwriting over a dimmed screen. |
 | `GuideCue.swift` | ~114 | The `[MARKS]` block parser and finding when the voice says each line's words. |
-| `GuidePlayer.swift` | ~187 | Steps through an explanation's marks in time with the voice. |
-| `GuideMarkView.swift` | ~107 | Draws the current mark on Nudge's windows with the arrow pointer. |
+| `GuidePlayer.swift` | ~202 | Steps through an explanation's marks in time with the voice. |
+| `GuideMarkView.swift` | ~122 | Draws the current mark on Nudge's windows with the arrow pointer. |
 | `APISpend.swift` | ~138 | What each request used and cost, and the month's total and budget. |
 | `APISpendCard.swift` | ~83 | The spending card in Settings. |
 | `ArrowBubbles.swift` | ~78 | The bubbles beside the arrow: what was heard and what Nudge is busy with. |
+| `ScreenText.swift` | ~172 | Finds words on the user's screen from the screenshot, so they can be marked. |
 | `ExplanationProgress.swift` | ~95 | The line on a board or model that fills as the voice explains it. |
 | `ChalkboardContent.swift` | ~320 | What goes on the chalkboard and the parser for the `[BOARD]` block. |
-| `ChalkboardLayout.swift` | ~1056 | Positions the chalk strokes and writing: flowchart rows, tables, bar and line charts. |
+| `ChalkboardLayout.swift` | ~1061 | Positions the chalk strokes and writing: flowchart rows, tables, bar and line charts. |
 | `ChalkboardPlacement.swift` | ~269 | Where the chalkboards open so they stay clear of what the user is looking at and of each other. |
 | `BoardStyle.swift` | ~68 | The boards' chalk and paper looks, and the paper grid. |
 | `SketchShape.swift` | ~122 | One line of a board's freehand drawing: the parser for its shapes and labels. |
-| `ChalkboardWindow.swift` | ~615 | The chalkboard panels, which boards a reply opens, updates or replaces, and their SwiftUI view. |
+| `ChalkboardWindow.swift` | ~677 | The chalkboard panels, which boards a reply opens, updates or replaces, and their SwiftUI view. |
 | `FloatingWindowSupport.swift` | ~98 | The non-activating floating panel, first-click hosting view and window drag area used by the chalkboard and sticky notes. |
 | `Walkthrough.swift` | ~188 | The `[STEP]` block parser, the walkthrough under way and when a click moves it on. |
 | `PasteCard.swift` | ~374 | The card with text from a walkthrough step or a reply, and pasting it without losing the clipboard. |

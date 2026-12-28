@@ -50,6 +50,8 @@ struct ChalkboardLayout {
     let graphs: [Graph]
     /// Which of the elements are the outlines of flowchart boxes, with each box.
     let boxFramesByElementIndex: [Int: CGRect]
+    /// What each of those boxes says.
+    let boxLabelsByElementIndex: [Int: String]
     /// The color behind a table's heading, by the element that writes it.
     let tintsByElementIndex: [Int: Tint]
     let height: CGFloat
@@ -179,6 +181,7 @@ struct ChalkboardLayout {
         elements = builder.elements
         graphs = builder.graphs
         boxFramesByElementIndex = builder.boxFramesByElementIndex
+        boxLabelsByElementIndex = builder.boxLabelsByElementIndex
         tintsByElementIndex = builder.tintsByElementIndex
         height = max(0, builder.cursorY - Self.sectionSpacing)
     }
@@ -188,6 +191,7 @@ struct ChalkboardLayout {
         var elements: [ChalkboardElement] = []
         var graphs: [Graph] = []
         var boxFramesByElementIndex: [Int: CGRect] = [:]
+        var boxLabelsByElementIndex: [Int: String] = [:]
         var tintsByElementIndex: [Int: Tint] = [:]
         /// The top of the next section.
         var cursorY: CGFloat = 0
@@ -504,6 +508,7 @@ struct ChalkboardLayout {
             for nodeIndex in nodesByRow.flatMap({ $0 }) {
                 let boxFrame = boxFrames[nodeIndex]
                 boxFramesByElementIndex[elements.count] = boxFrame
+                boxLabelsByElementIndex[elements.count] = nodes[nodeIndex].label
                 stroke(ChalkStrokes.box(boxFrame))
 
                 let boxWidth = boxFrame.width

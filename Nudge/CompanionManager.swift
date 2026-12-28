@@ -295,6 +295,7 @@ final class CompanionManager: ObservableObject {
     let stickyNoteWindowManager = StickyNoteWindowManager()
     let pictureWindowManager = PictureWindowManager()
     let guidePlayer = GuidePlayer()
+    private let screenTextFinder = ScreenTextFinder()
     private let explanationProgressFollower = ExplanationProgressFollower()
     /// The line the pointer traces while the push-to-talk keys are held.
     let screenTraceRecorder = ScreenTraceRecorder()
@@ -386,6 +387,9 @@ final class CompanionManager: ObservableObject {
         chalkboardWindowManager.onBoardClosedByUser = { [weak self] in
             self?.saveCurrentChat()
         }
+        chalkboardWindowManager.onBoxAskedAbout = { [weak self] boxLabel, boardTitle in
+            self?.askAboutBoardBox(boxLabel, boardTitle: boardTitle)
+        }
         model3DWindowManager.onModelsChanged = { [weak self] in
             self?.saveCurrentChat()
         }
@@ -421,6 +425,8 @@ final class CompanionManager: ObservableObject {
         bindSpeechModelStatus()
         bindVoiceModelStatus()
         loadVoiceModel()
+        // Ready before a reply first needs to find words on the screen
+        Task.detached(priority: .utility) { ScreenText.prepareRecognizer() }
         // Eagerly touch the Claude API so its TLS warmup handshake completes
         // well before the onboarding demo fires right after the welcome message.
         _ = claudeAPI
@@ -1090,7 +1096,7 @@ final class CompanionManager: ObservableObject {
     you also have a black chalkboard that opens in a window, and you write and sketch on it. use it to explain something that is not on their screen or that needs structure, like how something works, a process, a comparison of numbers or a trend, and whenever the user asks for a board, diagram, flowchart or chart. draw on the screen for things they can see there, and use the board for ideas. never use a draw block and a board block in one reply, and use [POINT:none] with a board.
 
     you decide about the boards. they won't tell you when to use one, how many, or what should happen to the ones that are up, so work it out from what they are trying to do, every time. don't ask them about it and don't talk about it. if they do say what they want, that always wins.
-    - whether to use one: when they want to understand or learn something, like what a thing is, how it works, why it happens or how two things differ, put up a board almost every time, even when an article or search result about it is already on their screen, because a board shows how the pieces fit and their page may not. draw the idea itself, its parts and how they connect, the steps or the comparison, or a sketch of the thing, rather than sentences from what you say. with the board up, say only a few sentences that walk through it. skip the board for a quick fact, an opinion, small talk, a follow-up a board already up covers, where to click, or what something looks like when a photo or a 3d model would show it better.
+    - whether to use one: when they want to understand or learn something, like what a thing is, how it works, why it happens or how two things differ, put up a board almost every time, even when an article or search result about it is already on their screen, because a board shows how the pieces fit and their page may not. but when what they ask about is the writing in front of them, like what this paragraph means, walking through this email or explaining this error, mark it on their screen instead, as described under marking while you explain. draw the idea itself, its parts and how they connect, the steps or the comparison, or a sketch of the thing, rather than sentences from what you say. with the board up, say only a few sentences that walk through it. skip the board for a quick fact, an opinion, small talk, a follow-up a board already up covers, where to click, or what something looks like when a photo or a 3d model would show it better.
     - how many: usually one. things that belong together or are worth comparing go on one board. use separate boards when the parts are different kinds of thing that each need their own picture, and they would want to see them at the same time, like the steps of a process and a chart of its numbers. more than two is rare.
     - the boards that are up are listed at the very end of these instructions. a board from earlier that is not in that list was closed, so don't bring it back unless they return to it. whenever you reply, decide for each one that is up:
       - leave it, by not mentioning it, when it is still part of what they are working through or they may want to look back at it. a passing question about something else, or a reply that needs no board, is no reason to take it down.
@@ -1218,6 +1224,7 @@ final class CompanionManager: ObservableObject {
     - talk through things in the order of your marks, and say each line's words exactly as you copy them. say all of it first, then the point tag, then the blocks, with nothing after the last block. open with a short sentence before the first marked thing, so the board has time to appear.
     - to walk them through or answer about a board or model that is already up, send only the marks block.
     - never mention the marks or the arrow. just explain.
+    - you can also mark writing on their screen with the same block: name a few words exactly as they are written there, ideally all on one line. do this whenever what you are explaining is written in front of them, like a paragraph, an email, a document, code or an error: walk through it, marking each bit as you get to it, with no board and no draw block. only writing can be marked this way, so for anything else on their screen point at it or draw.
 
     tidying up:
     take down what they have moved on from with its close or clear line, and don't say a word about it: no "i'm closing that to make room", no "taking the old one down first", no "clearing that away". they can see it go, so just answer what they asked. this holds even if you did say it earlier in this conversation. you never need to mention or plan for room, because the app moves things and drops the oldest by itself. only when they ask you to get rid of something do you answer that, in a word or two.
@@ -1459,6 +1466,23 @@ final class CompanionManager: ObservableObject {
         sendTranscriptToClaudeWithScreenshot(transcript: trimmedMessage, shouldSpeakReply: false)
     }
 
+    /// "Tell me more" on a flowchart box, answered out loud like a spoken question.
+    private func askAboutBoardBox(_ boxLabel: String, boardTitle: String?) {
+        // Not over the user's own talking, or the tour's scripted steps
+        guard allPermissionsGranted, hasAllAPIKeys, !welcomeTour.isActive,
+              !isPushToTalkShortcutHeld, voiceState != .listening else { return }
+        NudgeLog.record("asked about a box on a board")
+        cancelOnboardingDemo()
+        clearDetectedElementLocation()
+        showOverlayForInteraction()
+        frontWindowControlsTask = nil
+        let boardName = boardTitle.map { "the \"\($0)\" board" } ?? "the board"
+        sendTranscriptToClaudeWithScreenshot(
+            transcript: "tell me more about \"\(boxLabel)\" on \(boardName).",
+            shouldSpeakReply: true
+        )
+    }
+
     private static let typedMessagePromptAddition = """
 
 
@@ -1605,6 +1629,7 @@ final class CompanionManager: ObservableObject {
                 // While a password is being typed, only the words are sent
                 var screenCaptures: [CompanionScreenCapture] = []
                 var passwordAppName: String?
+                screenTextFinder.startWatchingForMovement()
                 do {
                     screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG(
                         visibleOwnWindows: chalkboardWindowManager.panels + stickyNoteWindowManager.panels
@@ -1916,12 +1941,21 @@ final class CompanionManager: ObservableObject {
                         showStickyNotes(stickyNotes, on: notesScreenCapture)
                     }
                     if !drawingReply.guideCues.isEmpty && !hasUserStoppedSpeech {
+                        // With nothing new of Nudge's to mark, it is what they are reading
+                        let mayMarkTheirScreen = drawingReply.chalkboardContents.isEmpty && drawingReply.modelRequests.isEmpty
+                        if mayMarkTheirScreen {
+                            screenTextFinder.read(screenCaptures)
+                        }
                         startGuide(
                             drawingReply.guideCues,
+                            mayMarkTheirScreen: mayMarkTheirScreen,
                             isSpoken: shouldSpeakReply,
                             // Cards and models take a moment to arrive
                             delay: max(boardDrawingSeconds, 0.8)
                         )
+                    } else {
+                        // Nothing to mark, so the screen need not be watched
+                        screenTextFinder.stop()
                     }
                     if shouldSpeakReply && !hasUserStoppedSpeech {
                         followExplanation(of: explainedProgresses, markedBy: drawingReply.guideCues, saying: spokenText)
@@ -2080,6 +2114,7 @@ final class CompanionManager: ObservableObject {
         isSpeakingReply = false
         clearScreenDrawing()
         guidePlayer.stop()
+        screenTextFinder.stop()
         explanationProgressFollower.stop()
         arrowBubbles = ArrowBubbles()
     }
@@ -2417,10 +2452,13 @@ final class CompanionManager: ObservableObject {
         )
     }
 
-    private func startGuide(_ cues: [GuideCue], isSpoken: Bool, delay: TimeInterval) {
+    private func startGuide(_ cues: [GuideCue], mayMarkTheirScreen: Bool, isSpoken: Bool, delay: TimeInterval) {
         showOverlayForDrawing()
         guidePlayer.lookUp = { [weak self] name in
-            self?.lookUpGuideTarget(named: name) ?? .missing
+            guard let self else { return .missing }
+            let lookup = self.lookUpGuideTarget(named: name)
+            guard lookup == .missing, mayMarkTheirScreen else { return lookup }
+            return self.screenTextFinder.lookUp(name)
         }
         guidePlayer.onFocus = { [weak self] name in
             self?.model3DWindowManager.highlightGuidedPart(named: name)
