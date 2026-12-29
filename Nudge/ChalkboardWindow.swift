@@ -61,6 +61,7 @@ final class ChalkboardWindowManager {
 
     /// The boards on screen, oldest first.
     private var openBoards: [OpenBoard] = []
+    private let penLine = NotchPenLineController()
     var panels: [NSPanel] { openBoards.map(\.panel) }
     var openContents: [ChalkboardContent] { openBoards.map(\.content) }
     /// Called after the user closes a board themselves.
@@ -186,6 +187,8 @@ final class ChalkboardWindowManager {
             return 0
         }
         let otherBoards = openBoards.filter { openBoard in !boards.contains { $0 === openBoard } }
+        // Boards that were not up yet, for the pen line from the notch
+        let appearingBoards = boards.filter { !$0.panel.isVisible }
 
         let availableArea = screen.visibleFrame
         let otherScreenAreas = NSScreen.screens.filter { $0 != screen }.map(\.visibleFrame)
@@ -270,9 +273,16 @@ final class ChalkboardWindowManager {
                 + (isClear(placements) ? "clear of what was kept" : "no room to stay clear"))
         }
 
+        var penLineDuration: TimeInterval = 0
+        if !isAlreadyDrawn, let firstBoard = appearingBoards.first {
+            penLineDuration = penLine.draw(to: firstBoard.panel.frame, color: firstBoard.penColor)
+            if penLineDuration > 0 {
+                appearingBoards.forEach { fadeIn($0.panel, after: penLineDuration * 0.7) }
+            }
+        }
         let drawingDuration = isAlreadyDrawn
             ? drawInTurn([], others: otherBoards + boards, maximumDrawingSeconds: maximumDrawingSeconds)
-            : drawInTurn(boards, others: otherBoards, maximumDrawingSeconds: maximumDrawingSeconds)
+            : drawInTurn(boards, others: otherBoards, startingAfter: penLineDuration, maximumDrawingSeconds: maximumDrawingSeconds)
         NudgeLog.record("chalkboards up: \(openBoards.count)")
         progressesOfBoardsLastShown = boards.map(\.explanationProgress)
         return drawingDuration
@@ -406,9 +416,10 @@ final class ChalkboardWindowManager {
     private func drawInTurn(
         _ boards: [OpenBoard],
         others otherBoards: [OpenBoard],
+        startingAfter startDelay: TimeInterval = 0,
         maximumDrawingSeconds: TimeInterval
     ) -> TimeInterval {
-        var drawingDelay: TimeInterval = 0
+        var drawingDelay = startDelay
         for board in otherBoards + boards {
             guard let layout = board.layout else { continue }
             let isAlreadyDrawn = otherBoards.contains { $0 === board }
@@ -439,6 +450,18 @@ final class ChalkboardWindowManager {
             )))
         }
         return drawingDelay
+    }
+
+    /// Keeps a new board out of sight until the pen line has nearly reached it.
+    private func fadeIn(_ panel: NSWindow, after delay: TimeInterval) {
+        panel.alphaValue = 0
+        Task {
+            try? await Task.sleep(for: .seconds(delay))
+            await NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.2
+                panel.animator().alphaValue = 1
+            }
+        }
     }
 
     private func closeForUser(_ board: OpenBoard) {

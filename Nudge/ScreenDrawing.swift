@@ -67,6 +67,8 @@ nonisolated struct DrawingReply {
     let stickyNotes: StickyNotesRequest?
     /// The walkthrough step to do now, or that it is finished, if there is one.
     let walkthroughReply: WalkthroughReply?
+    /// A small drawing shown in the chat with a typed message's answer.
+    let chatSketch: ChalkboardContent?
     /// The blocks as Claude wrote them, kept so follow-up questions know what was shown.
     let drawingBlock: String?
 
@@ -79,13 +81,14 @@ nonisolated struct DrawingReply {
     private static let pictureBlockName = "PICTURE"
     private static let marksBlockName = "MARKS"
     private static let pasteBlockName = "PASTE"
+    private static let chatSketchBlockName = "SKETCH"
     /// More than this would bury the screen in ink.
     private static let maximumMarkCount = 20
 
     /// What Claude has said before its first block, or nil while no block has
     /// started. Used on a reply that is still arriving.
     static func textBeforeDrawing(in partialReplyText: String) -> String? {
-        let openingRanges = [screenBlockName, chalkboardBlockName, notesBlockName, walkthroughBlockName, modelBlockName, pictureBlockName, marksBlockName, pasteBlockName].compactMap {
+        let openingRanges = [screenBlockName, chalkboardBlockName, notesBlockName, walkthroughBlockName, modelBlockName, pictureBlockName, marksBlockName, pasteBlockName, chatSketchBlockName].compactMap {
             partialReplyText.range(of: "[" + $0)
         }
         guard let firstOpeningIndex = openingRanges.map(\.lowerBound).min() else { return nil }
@@ -113,6 +116,7 @@ nonisolated struct DrawingReply {
         while let chalkboardBlock = Self.removeBlock(named: Self.chalkboardBlockName, from: &remainingText) {
             chalkboardBlocks.append(chalkboardBlock)
         }
+        let chatSketchBlock = Self.removeBlock(named: Self.chatSketchBlockName, from: &remainingText)
         var modelBlocks: [String] = []
         while let modelBlock = Self.removeBlock(named: Self.modelBlockName, from: &remainingText) {
             modelBlocks.append(modelBlock)
@@ -142,9 +146,13 @@ nonisolated struct DrawingReply {
         pictureRequest = PictureRequest(block: pictureBlocks.joined(separator: "\n"))
         stickyNotes = notesBlock.flatMap { StickyNotesRequest(block: $0) }
         walkthroughReply = walkthroughBlock.flatMap { WalkthroughReply(block: $0) }
+        // Read the way a board's sketch is. The bracketed lines are skipped
+        chatSketch = chatSketchBlock
+            .flatMap { ChalkboardContent(block: "sketch:\n" + $0) }
+            .flatMap { $0.sections.isEmpty ? nil : $0 }
         pasteRequest = pasteBlock.flatMap { PasteRequest(block: $0) }
 
-        let blocks = ([screenBlock] + chalkboardBlocks + modelBlocks + pictureBlocks + marksBlocks + [notesBlock, walkthroughBlock, pasteBlock]).compactMap { $0 }
+        let blocks = ([screenBlock] + chalkboardBlocks + modelBlocks + pictureBlocks + marksBlocks + [notesBlock, walkthroughBlock, pasteBlock, chatSketchBlock]).compactMap { $0 }
         drawingBlock = blocks.isEmpty ? nil : blocks.joined(separator: "\n")
 
         let screenBlockLines = (screenBlock ?? "").split(whereSeparator: \.isNewline).map {

@@ -11,6 +11,7 @@ import SwiftUI
 
 struct APISpendCard: View {
     @ObservedObject var spendStore: APISpendStore
+    let penColor: Color
 
     @State private var isHovering = false
 
@@ -27,7 +28,7 @@ struct APISpendCard: View {
         Button(action: spendStore.chooseNextBudget) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Spent this month")
+                    Text("This month")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(DS.Colors.textPrimary)
                     Spacer()
@@ -38,7 +39,10 @@ struct APISpendCard: View {
                 }
 
                 if hasBudget {
-                    budgetBar
+                    HandDrawnProgressLine(
+                        fraction: spendStore.dollarsThisMonth / spendStore.monthlyBudget,
+                        color: isOverBudget ? DS.Colors.notchDictating : penColor
+                    )
                 }
 
                 HStack {
@@ -66,18 +70,5 @@ struct APISpendCard: View {
         // A new month may have begun since the last request
         .onAppear { spendStore.readCurrentMonth() }
         .help("Counted from Nudge's own requests. Your Claude Console has the real bill.")
-    }
-
-    private var budgetBar: some View {
-        GeometryReader { geometry in
-            let spentFraction = min(1, spendStore.dollarsThisMonth / spendStore.monthlyBudget)
-            ZStack(alignment: .leading) {
-                Capsule().fill(DS.Colors.panelSelectedTab)
-                Capsule()
-                    .fill(isOverBudget ? DS.Colors.notchDictating : DS.Colors.notchThinking)
-                    .frame(width: geometry.size.width * spentFraction)
-            }
-        }
-        .frame(height: 6)
     }
 }

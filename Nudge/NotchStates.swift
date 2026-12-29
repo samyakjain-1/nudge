@@ -2,8 +2,9 @@
 //  NotchStates.swift
 //  Nudge
 //
-//  What the notch shows besides the panel: a color and a moving mark for each
-//  thing Nudge is doing, and the message that drops down when something fails.
+//  What the notch shows besides the panel: a color for each thing Nudge is doing
+//  (its pen scribble is in HandDrawn), and the message that drops down when
+//  something fails.
 //
 
 import SwiftUI
@@ -23,62 +24,16 @@ extension NotchActivity {
     }
 }
 
-/// The moving mark on the widened notch's left side.
-struct NotchActivityIndicator: View {
-    let activity: NotchActivity
-    /// While the keys are down dictating shows sound bars, and dots afterwards.
-    let isHoldingToDictate: Bool
-    let audioPowerLevel: CGFloat
-
-    var body: some View {
-        switch activity {
-        case .listening:
-            soundBars
-        case .dictating:
-            if isHoldingToDictate {
-                soundBars
-            } else {
-                NotchThinkingDots(color: activity.color)
-            }
-        case .thinking:
-            NotchThinkingDots(color: activity.color)
-        case .speaking:
-            // The voice reports no loudness, so the bars move on their own
-            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timelineContext in
-                CursorWaveformView(
-                    cursorColor: activity.color,
-                    audioPowerLevel: 0.08 + 0.16 * abs(sin(timelineContext.date.timeIntervalSinceReferenceDate * 7))
-                )
-            }
-        case .walkthrough:
-            EmptyView()
-        case .copied, .pasted, .typed:
-            NotchCheckMark(color: activity.color)
+extension NotchActivity {
+    /// What the arrow's face shows while this is going on.
+    var buddyMood: BuddyMood {
+        switch self {
+        case .listening: return .surprised
+        case .thinking: return .lookingUp
+        case .dictating: return .lookingDown
+        case .copied, .pasted, .typed: return .happy
+        case .speaking, .walkthrough: return .neutral
         }
-    }
-
-    private var soundBars: some View {
-        CursorWaveformView(cursorColor: activity.color, audioPowerLevel: audioPowerLevel)
-    }
-}
-
-/// A check mark that springs into place.
-private struct NotchCheckMark: View {
-    let color: Color
-
-    @State private var hasAppeared = false
-    @Environment(\.accessibilityReduceMotion) private var isReduceMotionOn
-
-    var body: some View {
-        Image(systemName: "checkmark")
-            .font(.system(size: 12, weight: .bold))
-            .foregroundColor(color)
-            .scaleEffect(hasAppeared || isReduceMotionOn ? 1 : 0.3)
-            .onAppear {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.55).delay(0.1)) {
-                    hasAppeared = true
-                }
-            }
     }
 }
 
@@ -102,25 +57,6 @@ struct NotchStopVoiceButton: View {
         .onHover { isHovering = $0 }
         .help("Stop talking (Esc)")
         .accessibilityLabel("Stop talking")
-    }
-}
-
-/// Three dots lighting up one after another.
-private struct NotchThinkingDots: View {
-    let color: Color
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timelineContext in
-            HStack(spacing: 4) {
-                ForEach(0..<3, id: \.self) { dotIndex in
-                    let phase = timelineContext.date.timeIntervalSinceReferenceDate * 6 - Double(dotIndex) * 0.9
-                    Circle()
-                        .fill(color)
-                        .frame(width: 5, height: 5)
-                        .opacity(0.35 + 0.65 * (sin(phase) + 1) / 2)
-                }
-            }
-        }
     }
 }
 

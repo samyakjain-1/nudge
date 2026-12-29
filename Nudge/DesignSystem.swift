@@ -75,10 +75,10 @@ enum DS {
         static let panelCard = Color(hex: "#1C1C1E")
         /// The selected segment of the panel's tab control.
         static let panelSelectedTab = Color(hex: "#48484A")
-        /// Icon circles on the Settings tiles.
-        static let panelModelChip = Color(hex: "#5E5CE6")
-        static let panelVoiceChip = Color(hex: "#30B158")
-        static let panelIntroChip = Color(hex: "#FF9F0A")
+        /// The folders behind the shortcuts on the Home tab, the panel's only color.
+        static let folderCoral = Color(hex: "#FF7F50")
+        static let folderButter = Color(hex: "#FFF4B0")
+        static let folderSky = Color(hex: "#CBE5F2")
 
         // ── Chalkboard ───────────────────────────────────────────────
 
@@ -143,8 +143,8 @@ enum DS {
         static let medium: CGFloat = 8
         /// Cards, dialogs, chat bubbles.
         static let large: CGFloat = 10
-        /// Cards, tiles and chat bubbles in the notch panel.
-        static let panelCard: CGFloat = 18
+        /// Cards and chat bubbles in the notch panel.
+        static let panelCard: CGFloat = 12
         /// Pill-shaped buttons (the continue button).
         static let pill: CGFloat = .infinity
     }

@@ -2,9 +2,11 @@
 //  CompanionPanelView.swift
 //  Nudge
 //
-//  The SwiftUI content hosted inside the notch panel: solid grey cards on pure
-//  black, in three tabs. Home is a compact status view (or the setup steps),
-//  Chat holds the conversation and Settings holds the tiles.
+//  The SwiftUI content hosted inside the notch panel, on pure black, in four
+//  tabs. Home is a compact status view with the shortcuts as colored folders (or
+//  the setup steps), Chat holds the conversation, Sketchbook every board Nudge
+//  has drawn and Settings the choices. Only Home is colorful; pen marks show
+//  which tab and which choice is picked.
 //
 
 import AVFoundation
@@ -17,13 +19,14 @@ struct CompanionPanelView: View {
     private enum PanelTab: String, CaseIterable {
         case home = "Home"
         case chat = "Chat"
+        case sketchbook = "Sketchbook"
         case settings = "Settings"
     }
 
     @State private var selectedTab: PanelTab = .home
     @State private var draftChatMessage = ""
-    @State private var isShowingColorSwatches = false
     @State private var isShowingSubtitleStyles = false
+    @ObservedObject private var spendStore = APISpendStore.shared
     @State private var typedAnthropicAPIKey = ""
     @State private var isReplacingAPIKeys = false
     @State private var apiKeySaveErrorMessage: String?
@@ -43,14 +46,19 @@ struct CompanionPanelView: View {
             Group {
                 switch selectedTab {
                 case .home:
+                    // Its folders reach both edges, so it pads its own parts
                     homeTabContent
                 case .chat:
                     chatTabContent
+                        .padding(.horizontal, 14)
+                case .sketchbook:
+                    SketchbookView(companionManager: companionManager)
+                        .padding(.horizontal, 14)
                 case .settings:
                     settingsTabContent
+                        .padding(.horizontal, 14)
                 }
             }
-            .padding(.horizontal, 14)
             .padding(.bottom, 14)
         }
         .frame(width: notchPanelLayout.contentWidth)
@@ -72,10 +80,11 @@ struct CompanionPanelView: View {
             NotificationCenter.default.post(name: .nudgePanelContentHeightDidChange, object: nil)
         }
         .onChange(of: notchPanelLayout.isExpanded) { _, isExpanded in
-            // The panel always opens on the compact Home tab
+            // The panel opens on the compact Home tab, or on Chat when there
+            // are files to see there
             if isExpanded {
-                selectedTab = .home
-                isShowingColorSwatches = false
+                let isAboutFiles = notchPanelLayout.isOpeningForFiles || !companionManager.attachedFiles.isEmpty
+                selectedTab = isAboutFiles ? .chat : .home
                 isShowingSubtitleStyles = false
             }
         }
@@ -150,60 +159,56 @@ struct CompanionPanelView: View {
     // MARK: - Tabs
 
     private var tabBar: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(PanelTab.allCases, id: \.self) { tab in
-                tabButton(tab)
+                PanelTabButton(
+                    title: tab.rawValue,
+                    isSelected: selectedTab == tab,
+                    penColor: companionManager.selectedCursorColor.color,
+                    action: { selectedTab = tab }
+                )
             }
         }
-        .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: DS.CornerRadius.large, style: .continuous)
-                .fill(DS.Colors.panelCard)
-        )
         .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.top, 6)
         .padding(.bottom, 12)
-    }
-
-    private func tabButton(_ tab: PanelTab) -> some View {
-        let isSelected = selectedTab == tab
-        return Button(action: { selectedTab = tab }) {
-            Text(tab.rawValue)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(isSelected ? DS.Colors.textPrimary : DS.Colors.textTertiary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: DS.CornerRadius.medium, style: .continuous)
-                        .fill(isSelected ? DS.Colors.panelSelectedTab : Color.clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointerCursor()
     }
 
     // MARK: - Home Tab
 
     private var homeTabContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if companionManager.isSpeechModelUnavailable {
-                panelCard { speechModelStatusRow }
+            VStack(spacing: 10) {
+                if companionManager.isSpeechModelUnavailable {
+                    panelCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            speechModelStatusRow
+                            downloadLine(for: companionManager.speechModelStatus)
+                        }
+                    }
+                }
+                if let voiceModelStatusText {
+                    panelCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            voiceModelStatusRow(voiceModelStatusText)
+                            downloadLine(for: companionManager.voiceModelStatus)
+                        }
+                    }
+                }
+                if let walkthrough = companionManager.walkthrough {
+                    walkthroughCard(walkthrough)
+                }
             }
-            if let voiceModelStatusText {
-                panelCard { voiceModelStatusRow(voiceModelStatusText) }
-            }
-
-            if let walkthrough = companionManager.walkthrough {
-                walkthroughCard(walkthrough)
-            }
+            .padding(.horizontal, 14)
 
             if isSetupComplete {
-                readyCard
-                shortcutKeysCard
-                quickSettingPills
+                shortcutFolders
+                homeFooter
             } else {
-                setupSteps
+                VStack(alignment: .leading, spacing: 10) {
+                    setupSteps
+                }
+                .padding(.horizontal, 14)
             }
         }
     }
@@ -244,98 +249,39 @@ struct CompanionPanelView: View {
         .pointerCursor()
     }
 
-    private var readyCard: some View {
-        panelCard {
-            HStack(spacing: 12) {
-                CursorArrowIcon(color: companionManager.selectedCursorColor.color)
-                    .frame(width: 24, height: 24)
-                    .rotationEffect(.degrees(-35))
-
-                Text(statusText)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(DS.Colors.textPrimary)
-
-                Spacer()
-            }
-            .padding(.vertical, 4)
+    /// The three ways to use Nudge, each a folder whose tab overlaps the one above.
+    private var shortcutFolders: some View {
+        VStack(spacing: -12) {
+            ShortcutFolder(title: "TALK", wordBeforeKeys: "hold", keySymbols: ["⌃", "⌥"],
+                           color: DS.Colors.folderCoral, isTabOnRight: false,
+                           spokenDescription: "Talk: hold control and option")
+            ShortcutFolder(title: "TYPE", keySymbols: ["⌃"], wordAfterKeys: "twice",
+                           color: DS.Colors.folderButter, isTabOnRight: true,
+                           spokenDescription: "Type: tap control twice")
+            ShortcutFolder(title: "DICTATE", wordBeforeKeys: "hold", keySymbols: ["⌘", "⇧"],
+                           color: DS.Colors.folderSky, isTabOnRight: false,
+                           spokenDescription: "Dictate: hold command and shift")
         }
     }
 
-    private var shortcutKeysCard: some View {
-        panelCard {
-            VStack(spacing: 10) {
-                shortcutKeysRow(actionName: "Talk", gestureName: "hold", keySymbols: ["⌃", "⌥"],
-                                spokenDescription: "Talk: hold control and option")
-                shortcutKeysRow(actionName: "Type", gestureName: "tap twice", keySymbols: ["⌃"], isTappedTwice: true,
-                                spokenDescription: "Type: tap control twice")
-                shortcutKeysRow(actionName: "Dictate", gestureName: "hold", keySymbols: ["⌘", "⇧"],
-                                spokenDescription: "Dictate: hold command and shift")
-            }
-        }
-    }
-
-    private func shortcutKeysRow(
-        actionName: String,
-        gestureName: String,
-        keySymbols: [String],
-        isTappedTwice: Bool = false,
-        spokenDescription: String
-    ) -> some View {
-        HStack(spacing: 6) {
-            Text(actionName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(DS.Colors.textPrimary)
-
-            Text(gestureName)
-                .font(.system(size: 12))
-                .foregroundColor(DS.Colors.textTertiary)
-
+    /// The model and this month's spending at a glance; both lead to Settings.
+    private var homeFooter: some View {
+        HStack {
+            footerTextButton(selectedModelName) { selectedTab = .settings }
             Spacer()
-
-            ForEach(keySymbols, id: \.self) { keySymbol in
-                KeycapView(keySymbol: keySymbol)
-            }
-
-            if isTappedTwice {
-                Text("×2")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(DS.Colors.textTertiary)
-            }
+            footerTextButton("\(spendStore.formattedTotal) this month") { selectedTab = .settings }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenDescription)
+        .padding(.horizontal, 18)
+        .padding(.top, 2)
+        .onAppear { spendStore.readCurrentMonth() }
     }
 
-    /// The current model and color at a glance; both lead to Settings.
-    private var quickSettingPills: some View {
-        HStack(spacing: 8) {
-            quickSettingPill(title: selectedModelName, dotColor: nil)
-            quickSettingPill(
-                title: companionManager.selectedCursorColor.displayName,
-                dotColor: companionManager.selectedCursorColor.color
-            )
-        }
-    }
-
-    private func quickSettingPill(title: String, dotColor: Color?) -> some View {
-        Button(action: { selectedTab = .settings }) {
-            HStack(spacing: 6) {
-                if let dotColor {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 9, height: 9)
-                }
-
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(DS.Colors.textSecondary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(DS.Colors.panelCard)
-            )
+    private func footerTextButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(DS.Colors.textSecondary)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .pointerCursor()
@@ -343,6 +289,14 @@ struct CompanionPanelView: View {
 
     @ViewBuilder
     private var setupSteps: some View {
+        HStack(spacing: 12) {
+            NudgeBuddyView(color: companionManager.selectedCursorColor.color, mood: .happy, size: 44)
+            Text("Let's set up")
+                .font(.system(size: 19, weight: .bold))
+                .foregroundColor(DS.Colors.textPrimary)
+        }
+        .padding(.horizontal, 4)
+
         permissionsCopySection
             .padding(.horizontal, 2)
 
@@ -380,164 +334,183 @@ struct CompanionPanelView: View {
 
     private var settingsTabContent: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
-                settingsTile(title: "Model", value: selectedModelName, iconName: "cpu", chipColor: DS.Colors.panelModelChip) {
-                    let isSonnetSelected = companionManager.selectedModel == "claude-sonnet-5-5"
-                    companionManager.setSelectedModel(isSonnetSelected ? "claude-opus-4-6" : "claude-sonnet-5-5")
-                }
+            settingsList
 
-                settingsTile(
-                    title: "Color",
-                    value: companionManager.selectedCursorColor.displayName,
-                    iconName: "paintpalette.fill",
-                    chipColor: companionManager.selectedCursorColor.color,
-                    iconColor: companionManager.selectedCursorColor.bubbleTextColor
-                ) {
-                    isShowingColorSwatches.toggle()
-                }
-
-                settingsTile(title: "Voice", value: companionManager.selectedVoice.displayName, iconName: "speaker.wave.2.fill", chipColor: DS.Colors.panelVoiceChip) {
-                    companionManager.setSelectedVoice(companionManager.selectedVoice.next)
-                }
-
-                settingsTile(
-                    title: "Intro",
-                    value: companionManager.hasCompletedOnboarding ? "Replay" : "After setup",
-                    iconName: "play.fill",
-                    chipColor: DS.Colors.panelIntroChip
-                ) {
-                    if companionManager.hasCompletedOnboarding {
-                        companionManager.replayOnboarding()
-                    }
-                }
-
-                settingsTile(
-                    title: "Subtitles",
-                    value: companionManager.areSubtitlesEnabled ? "On" : "Off",
-                    iconName: "captions.bubble.fill",
-                    chipColor: DS.Colors.panelVoiceChip
-                ) {
-                    companionManager.setSubtitlesEnabled(!companionManager.areSubtitlesEnabled)
-                }
-
-                settingsTile(
-                    title: "Subtitle style",
-                    value: companionManager.selectedSubtitleStyle.displayName,
-                    iconName: "textformat",
-                    chipColor: DS.Colors.panelModelChip
-                ) {
-                    isShowingSubtitleStyles.toggle()
-                }
-
-                settingsTile(
-                    title: "Board",
-                    value: companionManager.selectedBoardStyle.displayName,
-                    iconName: "rectangle.and.pencil.and.ellipsis",
-                    chipColor: DS.Colors.panelIntroChip
-                ) {
-                    companionManager.setSelectedBoardStyle(companionManager.selectedBoardStyle.next)
-                }
-            }
-
-            if isShowingSubtitleStyles {
-                panelCard {
-                    VStack(spacing: 8) {
-                        subtitleStylePicker
-                        SubtitleStylePreview(
-                            style: companionManager.selectedSubtitleStyle,
-                            accentColor: companionManager.selectedCursorColor.color
-                        )
-                    }
-                }
-            }
-
-            if isShowingColorSwatches {
-                panelCard { colorSwatches }
-            }
+            APISpendCard(spendStore: spendStore, penColor: companionManager.selectedCursorColor.color)
 
             if isReplacingAPIKeys {
                 panelCard { apiKeyEntryForm }
             }
 
-            APISpendCard(spendStore: .shared)
+            panelCard {
+                HStack {
+                    footerButton(title: "API key · \(companionManager.hasAllAPIKeys ? "saved" : "missing")", iconName: "key.fill") {
+                        if isReplacingAPIKeys {
+                            closeAPIKeyEntryForm()
+                        } else {
+                            isReplacingAPIKeys = true
+                        }
+                    }
 
-            HStack {
-                footerButton(title: "API key", iconName: "key.fill") {
-                    if isReplacingAPIKeys {
-                        closeAPIKeyEntryForm()
-                    } else {
-                        isReplacingAPIKeys = true
+                    Spacer()
+
+                    footerButton(title: "Quit Nudge", iconName: "power") {
+                        NSApp.terminate(nil)
                     }
                 }
-
-                Spacer()
-
-                footerButton(title: "Quit Nudge", iconName: "power") {
-                    NSApp.terminate(nil)
-                }
             }
-            .padding(.horizontal, 4)
-            .padding(.top, 4)
         }
     }
 
-    private func settingsTile(
-        title: String,
-        value: String,
-        iconName: String,
-        chipColor: Color,
-        iconColor: Color = .white,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            panelCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Image(systemName: iconName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(iconColor)
-                        .frame(width: 26, height: 26)
-                        .background(
-                            Circle()
-                                .fill(chipColor)
-                        )
+    private var settingsList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            settingsRow("Model") {
+                PenChoice(
+                    options: [("claude-sonnet-5-5", "Sonnet"), ("claude-opus-4-6", "Opus")],
+                    selection: companionManager.selectedModel == "claude-opus-4-6" ? "claude-opus-4-6" : "claude-sonnet-5-5",
+                    mark: .loop,
+                    penColor: companionManager.selectedCursorColor.color,
+                    onChoose: { companionManager.setSelectedModel($0) }
+                )
+            }
+            rowDivider
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(DS.Colors.textPrimary)
+            settingsRow("Voice") {
+                PenChoice(
+                    options: NudgeVoiceOption.allCases.map { ($0, $0.displayName) },
+                    selection: companionManager.selectedVoice,
+                    mark: .underline,
+                    penColor: companionManager.selectedCursorColor.color,
+                    onChoose: { companionManager.setSelectedVoice($0) }
+                )
+            }
+            rowDivider
 
-                        Text(value)
-                            .font(.system(size: 11))
-                            .foregroundColor(DS.Colors.textTertiary)
+            settingsRow("Arrow color") { colorSwatches }
+            rowDivider
+
+            settingsRow("Board") {
+                PenChoice(
+                    options: [BoardStyle.chalk, BoardStyle.paper].map { ($0, $0.displayName) },
+                    selection: companionManager.selectedBoardStyle,
+                    mark: .loop,
+                    penColor: companionManager.selectedCursorColor.color,
+                    onChoose: { companionManager.setSelectedBoardStyle($0) }
+                )
+            }
+            rowDivider
+
+            settingsButtonRow("Subtitles", action: {
+                companionManager.setSubtitlesEnabled(!companionManager.areSubtitlesEnabled)
+            }) {
+                ZStack {
+                    HandDrawnBox()
+                        .stroke(DS.Colors.textSecondary, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                        .frame(width: 13, height: 13)
+                    if companionManager.areSubtitlesEnabled {
+                        HandDrawnTick()
+                            .stroke(companionManager.selectedCursorColor.color,
+                                    style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                            .frame(width: 17, height: 15)
+                            .offset(x: 3, y: -3)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: 22, height: 18)
+                .accessibilityLabel(companionManager.areSubtitlesEnabled ? "On" : "Off")
             }
-            .contentShape(Rectangle())
+            rowDivider
+
+            settingsButtonRow("Subtitle style", action: { isShowingSubtitleStyles.toggle() }) {
+                rowValue("\(companionManager.selectedSubtitleStyle.displayName) \(isShowingSubtitleStyles ? "⌄" : "›")")
+            }
+            if isShowingSubtitleStyles {
+                VStack(spacing: 8) {
+                    subtitleStylePicker
+                    SubtitleStylePreview(
+                        style: companionManager.selectedSubtitleStyle,
+                        accentColor: companionManager.selectedCursorColor.color
+                    )
+                }
+                .padding(.bottom, 10)
+            }
+            rowDivider
+
+            settingsButtonRow("Replay intro", action: {
+                if companionManager.hasCompletedOnboarding {
+                    companionManager.replayOnboarding()
+                }
+            }) {
+                rowValue(companionManager.hasCompletedOnboarding ? "▶" : "After setup")
+            }
+        }
+        .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: DS.CornerRadius.panelCard, style: .continuous)
+                .fill(DS.Colors.panelCard)
+        )
+    }
+
+    private func settingsRow<Value: View>(_ title: String, @ViewBuilder value: () -> Value) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(DS.Colors.textPrimary)
+                .fixedSize()
+            Spacer(minLength: 0)
+            value()
+        }
+        .frame(minHeight: 34)
+    }
+
+    /// A row that does one thing wherever it is clicked.
+    private func settingsButtonRow<Value: View>(
+        _ title: String,
+        action: @escaping () -> Void,
+        @ViewBuilder value: () -> Value
+    ) -> some View {
+        Button(action: action) {
+            settingsRow(title, value: value)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .pointerCursor()
     }
 
+    private func rowValue(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundColor(DS.Colors.textSecondary)
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(height: 1)
+    }
+
     private var colorSwatches: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 8), spacing: 0) {
+        HStack(spacing: 3) {
             ForEach(CursorColorOption.allCases) { cursorColorOption in
                 let isSelected = companionManager.selectedCursorColor == cursorColorOption
 
                 Button(action: { companionManager.setSelectedCursorColor(cursorColorOption) }) {
                     Circle()
                         .fill(cursorColorOption.color)
-                        .frame(width: 20, height: 20)
-                        .padding(3)
-                        .overlay(
-                            Circle()
-                                .stroke(Color.white.opacity(isSelected ? 0.9 : 0), lineWidth: 1.5)
-                        )
+                        .frame(width: 13, height: 13)
+                        .padding(4)
+                        .overlay {
+                            if isSelected {
+                                HandDrawnLoop()
+                                    .stroke(DS.Colors.chalkWhite, style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+                            }
+                        }
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .pointerCursor()
+                .help(cursorColorOption.displayName)
                 .accessibilityLabel(cursorColorOption.displayName)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
     }
@@ -553,11 +526,16 @@ struct CompanionPanelView: View {
                         .foregroundColor(isSelected ? DS.Colors.textPrimary : DS.Colors.textTertiary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .overlay(
-                            Capsule()
-                                .stroke(Color.white.opacity(isSelected ? 0.9 : 0.15), lineWidth: 1)
-                        )
-                        .contentShape(Capsule())
+                        .overlay {
+                            if isSelected {
+                                HandDrawnLoop()
+                                    .stroke(companionManager.selectedCursorColor.color,
+                                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                            }
+                        }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .pointerCursor()
@@ -592,20 +570,7 @@ struct CompanionPanelView: View {
     }
 
     private var selectedModelName: String {
-        companionManager.selectedModel == "claude-opus-4-6" ? "Opus" : "Sonnet"
-    }
-
-    private var statusText: String {
-        switch companionManager.voiceState {
-        case .idle:
-            return "Ready"
-        case .listening:
-            return "Listening"
-        case .processing:
-            return "Thinking"
-        case .responding:
-            return "Speaking"
-        }
+        companionManager.selectedModel == "claude-opus-4-6" ? "Opus 4.6" : "Sonnet 5.5"
     }
 
     // MARK: - Permissions Copy
@@ -709,6 +674,17 @@ struct CompanionPanelView: View {
             if case .failed = companionManager.speechModelStatus {
                 retryButton { companionManager.retryLoadingSpeechModel() }
             }
+        }
+    }
+
+    /// How much of a model has downloaded, under the words that say so.
+    @ViewBuilder
+    private func downloadLine(for modelStatus: SpeechModelStatus) -> some View {
+        if case .downloading(let percentComplete) = modelStatus {
+            HandDrawnProgressLine(
+                fraction: Double(percentComplete) / 100,
+                color: companionManager.selectedCursorColor.color
+            )
         }
     }
 
@@ -918,15 +894,17 @@ struct CompanionPanelView: View {
         }
     }
 
+    private var grantedTick: some View {
+        HandDrawnTick()
+            .stroke(DS.Colors.chalkGreen, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+            .frame(width: 18, height: 13)
+            .accessibilityLabel("Granted")
+    }
+
     private var accessibilityPermissionRow: some View {
         let isGranted = companionManager.hasAccessibilityPermission
         return HStack {
             HStack(spacing: 8) {
-                Image(systemName: "hand.raised")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
-                    .frame(width: 16)
-
                 Text("Accessibility")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
@@ -935,14 +913,7 @@ struct CompanionPanelView: View {
             Spacer()
 
             if isGranted {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(DS.Colors.success)
-                        .frame(width: 6, height: 6)
-                    Text("Granted")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(DS.Colors.success)
-                }
+                grantedTick
             } else {
                 HStack(spacing: 6) {
                     Button(action: {
@@ -992,11 +963,6 @@ struct CompanionPanelView: View {
         let isGranted = companionManager.hasScreenRecordingPermission
         return HStack {
             HStack(spacing: 8) {
-                Image(systemName: "rectangle.dashed.badge.record")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
-                    .frame(width: 16)
-
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Screen Recording")
                         .font(.system(size: 13, weight: .medium))
@@ -1013,14 +979,7 @@ struct CompanionPanelView: View {
             Spacer()
 
             if isGranted {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(DS.Colors.success)
-                        .frame(width: 6, height: 6)
-                    Text("Granted")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(DS.Colors.success)
-                }
+                grantedTick
             } else {
                 Button(action: {
                     // Triggers the native macOS screen recording prompt on first
@@ -1049,11 +1008,6 @@ struct CompanionPanelView: View {
         let isGranted = companionManager.hasScreenContentPermission
         return HStack {
             HStack(spacing: 8) {
-                Image(systemName: "eye")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
-                    .frame(width: 16)
-
                 Text("Screen Content")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
@@ -1062,14 +1016,7 @@ struct CompanionPanelView: View {
             Spacer()
 
             if isGranted {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(DS.Colors.success)
-                        .frame(width: 6, height: 6)
-                    Text("Granted")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(DS.Colors.success)
-                }
+                grantedTick
             } else {
                 Button(action: {
                     companionManager.requestScreenContentPermission()
@@ -1095,11 +1042,6 @@ struct CompanionPanelView: View {
         let isGranted = companionManager.hasMicrophonePermission
         return HStack {
             HStack(spacing: 8) {
-                Image(systemName: "mic")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
-                    .frame(width: 16)
-
                 Text("Microphone")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
@@ -1108,14 +1050,7 @@ struct CompanionPanelView: View {
             Spacer()
 
             if isGranted {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(DS.Colors.success)
-                        .frame(width: 6, height: 6)
-                    Text("Granted")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(DS.Colors.success)
-                }
+                grantedTick
             } else {
                 Button(action: {
                     // Triggers the native macOS microphone permission dialog on
@@ -1148,8 +1083,141 @@ struct CompanionPanelView: View {
 
 
 
-    // MARK: - Show Nudge Cursor Toggle
+}
 
-    // MARK: - Model Picker
+// MARK: - Pieces
 
+private struct PanelTabButton: View {
+    let title: String
+    let isSelected: Bool
+    let penColor: Color
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(isSelected || isHovering ? DS.Colors.textPrimary : DS.Colors.textSecondary)
+                .fixedSize()
+                .padding(.bottom, 9)
+                .overlay(alignment: .bottom) {
+                    if isSelected {
+                        HandDrawnUnderline()
+                            .stroke(penColor, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                            .frame(height: 5)
+                            .padding(.horizontal, -5)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 3)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerCursor()
+        .onHover { isHovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// One way to use Nudge and its keys, on a colored folder.
+private struct ShortcutFolder: View {
+    let title: String
+    var wordBeforeKeys: String?
+    let keySymbols: [String]
+    var wordAfterKeys: String?
+    let color: Color
+    let isTabOnRight: Bool
+    let spokenDescription: String
+
+    var body: some View {
+        VStack(alignment: isTabOnRight ? .trailing : .leading, spacing: 0) {
+            UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous)
+                .fill(color)
+                .frame(width: 104, height: 12)
+                .padding(.horizontal, 24)
+
+            HStack {
+                Text(title)
+                    .font(.system(size: 18, weight: .medium, design: .monospaced))
+                Spacer()
+                HStack(spacing: 5) {
+                    if let wordBeforeKeys {
+                        Text(wordBeforeKeys)
+                    }
+                    ForEach(keySymbols, id: \.self) { keySymbol in
+                        KeycapView(keySymbol: keySymbol)
+                    }
+                    if let wordAfterKeys {
+                        Text(wordAfterKeys)
+                    }
+                }
+                .font(.system(size: 13, weight: .medium))
+            }
+            .foregroundColor(.black)
+            .padding(.horizontal, 18)
+            .padding(.top, 5)
+            .padding(.bottom, 19)
+            .background(color)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenDescription)
+    }
+}
+
+/// A few choices side by side, the picked one marked with the pen.
+private struct PenChoice<Value: Hashable>: View {
+    enum Mark { case loop, underline }
+
+    let options: [(value: Value, title: String)]
+    let selection: Value
+    let mark: Mark
+    let penColor: Color
+    let onChoose: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(options, id: \.value) { option in
+                let isSelected = option.value == selection
+
+                Button(action: { onChoose(option.value) }) {
+                    Text(option.title)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                        .foregroundColor(isSelected ? DS.Colors.textPrimary : DS.Colors.textTertiary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .overlay {
+                            if isSelected {
+                                selectionMark
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var selectionMark: some View {
+        let style = StrokeStyle(lineWidth: 1.6, lineCap: .round)
+        switch mark {
+        case .loop:
+            HandDrawnLoop()
+                .stroke(penColor, style: style)
+                .padding(.horizontal, 2)
+                .padding(.vertical, 1)
+        case .underline:
+            VStack {
+                Spacer()
+                HandDrawnUnderline()
+                    .stroke(penColor, style: style)
+                    .frame(height: 4)
+                    .padding(.horizontal, 8)
+            }
+        }
+    }
 }

@@ -19,6 +19,8 @@ final class NotchPanelLayout: ObservableObject {
     /// Where the closed notch tab sits, in the panel window's coordinates.
     @Published var closedNotchTabFrame: CGRect = .zero
     @Published var isExpanded = false
+    /// Set while the panel was opened by a file dragged onto the notch.
+    var isOpeningForFiles = false
     /// The panel content's height as SwiftUI last laid it out. Asking the hosting
     /// view for its size during a layout change can return zero.
     var measuredContentHeight: CGFloat = 0
@@ -54,7 +56,7 @@ final class NotchTabState: ObservableObject {
     @Published var isExpanded = false
 
     /// How far the notch reaches out on each side while showing activity.
-    let wingWidth: CGFloat = 80
+    let wingWidth: CGFloat = 88
 }
 
 /// The wait between resting the pointer on something, the notch or a Dock icon,

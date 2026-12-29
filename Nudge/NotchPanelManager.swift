@@ -109,12 +109,11 @@ private struct NotchTabView: View {
         }
     }
 
-    /// The word beside the notch. What was copied still needs pasting, so the
-    /// keys for that follow it.
-    private var statusWord: Text {
-        guard let activity = notchTabState.activity, activity != .walkthrough else { return Text("") }
-        guard activity == .copied else { return Text(activity.rawValue) }
-        return Text("\(activity.rawValue) \(Text("⌘V").foregroundStyle(DS.Colors.textSecondary))")
+    /// The word beside the arrow's face.
+    private var statusWord: String {
+        guard let activity = notchTabState.activity else { return "" }
+        guard activity == .walkthrough else { return activity.rawValue }
+        return companionManager.walkthrough.map { "Step \($0.stepNumber)" } ?? ""
     }
 
     private var walkthroughButtons: some View {
@@ -122,9 +121,32 @@ private struct NotchTabView: View {
             WalkthroughNotchButton(systemImageName: "arrow.right", helpText: "Next step") {
                 companionManager.goToNextWalkthroughStep()
             }
+            // Circled by hand, as the likelier of the two
+            .overlay {
+                HandDrawnLoop()
+                    .stroke(companionManager.selectedCursorColor.color,
+                            style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+                    .padding(-2)
+                    .allowsHitTesting(false)
+            }
             WalkthroughNotchButton(systemImageName: "xmark", helpText: "Stop the walkthrough") {
                 companionManager.stopWalkthrough()
             }
+        }
+    }
+
+    /// The arrow, or a paperclip while files are attached, as they are sent with
+    /// every question.
+    @ViewBuilder
+    private func closedNotchIcon(cursorColor: Color) -> some View {
+        if companionManager.attachedFiles.isEmpty {
+            CursorArrowIcon(color: cursorColor)
+                .frame(width: 11, height: 11)
+                .rotationEffect(.degrees(-35))
+        } else {
+            Image(systemName: "paperclip")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(cursorColor)
         }
     }
 
@@ -134,19 +156,17 @@ private struct NotchTabView: View {
         let cursorColor = companionManager.selectedCursorColor.color
 
         return HStack(spacing: 0) {
-            // Left wing: the sound bars or spinner, as the cursor shows them.
-            // A ZStack, so the wing keeps its width while it is empty.
+            // Left wing: the arrow's face and what it is doing. A ZStack, so the
+            // wing keeps its width while it is empty.
             ZStack {
-                if let activity = notchTabState.activity, activity != .walkthrough {
-                    NotchActivityIndicator(
-                        activity: activity,
-                        isHoldingToDictate: companionManager.isHoldingToDictate,
-                        audioPowerLevel: companionManager.currentAudioPowerLevel
-                    )
-                } else if notchTabState.activity == .walkthrough, let walkthrough = companionManager.walkthrough {
-                    Text("Step \(walkthrough.stepNumber)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(DS.Colors.textPrimary)
+                if let activity = notchTabState.activity {
+                    HStack(spacing: 5) {
+                        NudgeBuddyView(color: cursorColor, mood: activity.buddyMood, size: 17)
+                        Text(statusWord)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(activity.color)
+                            .fixedSize()
+                    }
                 }
             }
             .opacity(isExpanded ? 1 : 0)
@@ -156,21 +176,33 @@ private struct NotchTabView: View {
             Color.clear
                 .frame(width: notchWidth)
 
-            // Right wing: the arrow while closed, the status word while expanded
+            // Right wing: the arrow while closed, the pen's scribble while expanded
             ZStack(alignment: .leading) {
-                CursorArrowIcon(color: cursorColor)
-                    .frame(width: 11, height: 11)
-                    .rotationEffect(.degrees(-35))
+                closedNotchIcon(cursorColor: cursorColor)
                     .scaleEffect(isHovering ? 1.25 : 1.0)
                     .frame(width: iconAreaWidth)
                     .opacity(isExpanded ? 0 : 1)
 
-                statusWord
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(notchTabState.activity?.color ?? DS.Colors.textPrimary)
+                if let activity = notchTabState.activity, activity != .walkthrough {
+                    HStack(spacing: 4) {
+                        NotchScribble(
+                            activity: activity,
+                            isHoldingToDictate: companionManager.isHoldingToDictate,
+                            audioPowerLevel: companionManager.currentAudioPowerLevel
+                        )
+                        // A new one for each state, so a tick draws itself again
+                        .id(activity)
+                        // What was copied still needs pasting
+                        if activity == .copied {
+                            Text("⌘V")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(DS.Colors.textSecondary)
+                        }
+                    }
                     // Leaves room for the stop button while speaking
-                    .frame(width: notchTabState.activity == .speaking ? wingWidth - 26 : wingWidth)
+                    .frame(width: activity == .speaking ? wingWidth - 24 : wingWidth)
                     .opacity(isExpanded ? 1 : 0)
+                }
             }
             .frame(width: wingWidth, alignment: .leading)
         }
@@ -272,6 +304,9 @@ final class NotchPanelManager: NSObject {
     private var welcomeTourPanel: NSPanel?
     private var welcomeTourCancellable: AnyCancellable?
     private var welcomeTourCardInTheWayCancellable: AnyCancellable?
+    private let fileDragWatcher = FileDragWatcher()
+    private let fileDropZone = NotchFileDropZone()
+    private var fileDropZonePanel: NSPanel?
     /// The tab's frame when it is not showing activity.
     private var closedNotchTabWindowFrame = NSRect.zero
     /// False as soon as the panel starts closing, while its window is still visible.
@@ -298,6 +333,7 @@ final class NotchPanelManager: NSObject {
         observeNotchActivity()
         observeNotchErrors()
         observeWelcomeTour()
+        watchForFileDrags()
 
         dismissPanelObserver = NotificationCenter.default.addObserver(
             forName: .nudgeDismissPanel,
@@ -656,6 +692,50 @@ final class NotchPanelManager: NSObject {
         }
     }
 
+    // MARK: - File Drops
+
+    private func watchForFileDrags() {
+        fileDropZone.onFilesDropped = { [weak self] fileURLs in
+            guard let self else { return }
+            self.companionManager.attachFiles(at: fileURLs)
+            // Opens on the Chat tab, to show what was attached
+            self.notchPanelLayout.isOpeningForFiles = true
+            self.showPanel()
+        }
+        fileDragWatcher.onFileDragStarted = { [weak self] in self?.showFileDropZone() }
+        fileDragWatcher.onFileDragEnded = { [weak self] in self?.fileDropZone.close() }
+        fileDragWatcher.start()
+    }
+
+    private func showFileDropZone() {
+        // Not before setup is done, and not over the tour's card
+        guard companionManager.allPermissionsGranted,
+              companionManager.hasAllAPIKeys,
+              !companionManager.welcomeTour.isActive,
+              let notchTabPanel,
+              let screen = notchScreen else { return }
+        cancelHoverLoading()
+        // The click that began the drag is closing the panel anyway
+        hidePanel()
+
+        if fileDropZonePanel == nil {
+            // Above the notch tab, which it covers
+            fileDropZonePanel = makeMenuBarStripPanel(
+                level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+            )
+        }
+        guard let fileDropZonePanel else { return }
+        fileDropZone.show(
+            in: fileDropZonePanel,
+            closedNotchTabFrame: notchTabPanel.frame,
+            notchCenterX: hardwareNotchFrame?.midX ?? screen.frame.midX,
+            screenTop: screen.frame.maxY,
+            notchWidth: notchPanelLayout.notchWidth,
+            notchStripHeight: notchPanelLayout.notchStripHeight,
+            color: companionManager.selectedCursorColor.color
+        )
+    }
+
     // MARK: - Hover to Open
 
     /// Sent by the notch tab's tracking area.
@@ -764,6 +844,7 @@ final class NotchPanelManager: NSObject {
         guard isPanelOpen else { return }
 
         isPanelOpen = false
+        notchPanelLayout.isOpeningForFiles = false
         NudgeLog.record("notch: closing panel")
         panelClosedDate = Date()
         companionManager.openNotchPanelFrame = nil

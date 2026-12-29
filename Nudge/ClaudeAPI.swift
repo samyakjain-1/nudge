@@ -109,6 +109,7 @@ class ClaudeAPI {
     /// Calls `onTextChunk` on the main actor each time new text arrives so the UI updates progressively.
     /// Returns the full accumulated text and total duration when the stream completes.
     func analyzeImageStreaming(
+        attachedFiles: [AttachedFile] = [],
         images: [(data: Data, label: String)],
         systemPrompt: String,
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
@@ -129,8 +130,9 @@ class ClaudeAPI {
             messages.append(["role": "assistant", "content": assistantResponse])
         }
 
-        // Build current message with all labeled images + prompt
-        var contentBlocks: [[String: Any]] = []
+        // Build current message with the attached files, all labeled images and
+        // the prompt. Claude reads documents best when they come first
+        var contentBlocks: [[String: Any]] = AttachedFile.contentBlocks(for: attachedFiles)
         for image in images {
             contentBlocks.append([
                 "type": "image",
@@ -206,6 +208,7 @@ class ClaudeAPI {
                errorBody.localizedCaseInsensitiveContains("web search") || errorBody.contains("web_search") {
                 NudgeLog.record("web search rejected by the API, answering without it")
                 return try await analyzeImageStreaming(
+                    attachedFiles: attachedFiles,
                     images: images,
                     systemPrompt: systemPrompt,
                     conversationHistory: conversationHistory,
